@@ -23,10 +23,6 @@ export const changelog: ChangelogEntry[] = [
         description: "Subtitle text can now be resized by dragging the corner of the overlay",
       },
       {
-        type: "fix",
-        description: "Translated subtitles now follow the active player after fullscreen changes",
-      },
-      {
         type: "improvement",
         description: "Renamed the extension to Lingon",
       },

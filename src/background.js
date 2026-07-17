@@ -77,9 +77,50 @@ async function updateTabState(tabId, updates) {
   return state;
 }
 
-function getVideoIdFromUrl(url = "") {
-  const match = url.match(/\/(?:video|klipp)\/([^/?]+)/);
-  return match ? match[1] : null;
+function getVideoContextFromUrl(url = "") {
+  try {
+    const parsedUrl = new URL(url);
+    const hostname = parsedUrl.hostname.replace(/^www\./, "");
+
+    if (hostname === "svtplay.se") {
+      const match = parsedUrl.pathname.match(/\/(?:video|klipp)\/([^/?]+)/);
+      if (match) {
+        return {
+          provider: "svt",
+          providerVideoId: match[1],
+          videoId: `svt:${match[1]}`,
+        };
+      }
+    }
+
+    if (hostname === "urplay.se") {
+      const match = parsedUrl.pathname.match(/\/program\/(\d+)(?:[-/]|$)/i);
+      if (match) {
+        return {
+          provider: "urplay",
+          providerVideoId: match[1],
+          videoId: `urplay:${match[1]}`,
+        };
+      }
+    }
+  } catch (error) {
+    debugLog("Unable to parse video URL:", error);
+  }
+
+  return null;
+}
+
+function getVideoContextFromVideoId(videoId) {
+  if (typeof videoId !== "string") return null;
+  const match = videoId.match(/^(svt|urplay):(.+)$/);
+  if (!match) return null;
+  if (match[1] === "urplay" && !/^\d+$/.test(match[2])) return null;
+
+  return {
+    provider: match[1],
+    providerVideoId: match[2],
+    videoId,
+  };
 }
 
 async function getActiveTab() {
@@ -96,17 +137,29 @@ async function getTabIdFromSender(sender) {
   return activeTab?.id ?? null;
 }
 
-async function getVideoIdForRequest(sender, request) {
-  if (request.videoId) {
-    return request.videoId;
+async function getVideoContextForRequest(tabId, sender, request) {
+  let context = getVideoContextFromVideoId(request.videoId);
+  if (!context && sender.tab?.url) {
+    context = getVideoContextFromUrl(sender.tab.url);
   }
 
-  if (sender.tab?.url) {
-    return getVideoIdFromUrl(sender.tab.url);
+  if (!context) {
+    const activeTab = await getActiveTab();
+    context = getVideoContextFromUrl(activeTab?.url);
   }
 
-  const activeTab = await getActiveTab();
-  return getVideoIdFromUrl(activeTab?.url);
+  if (!context) {
+    try {
+      const pageContext = await chrome.tabs.sendMessage(tabId, {
+        action: "getVideoContext",
+      });
+      context = getVideoContextFromVideoId(pageContext?.videoId);
+    } catch (error) {
+      debugLog("Unable to read video context from page:", error);
+    }
+  }
+
+  return context;
 }
 
 async function initTranslator(tabId, targetLanguage = null, forceRecreate = false) {
@@ -144,16 +197,15 @@ async function initTranslator(tabId, targetLanguage = null, forceRecreate = fals
 }
 
 function parseWebVTTTime(timeStr) {
-  const match = timeStr.match(/(\d{2,}):(\d{2}):(\d{2})\.(\d{3})/);
-  if (!match) return 0;
+  const parts = timeStr.trim().split(":");
+  if (parts.length < 2 || parts.length > 3) return 0;
 
-  const [, hours, minutes, seconds, milliseconds] = match;
-  return (
-    Number.parseInt(hours, 10) * 3600 +
-    Number.parseInt(minutes, 10) * 60 +
-    Number.parseInt(seconds, 10) +
-    Number.parseInt(milliseconds, 10) / 1000
-  );
+  const seconds = Number(parts.pop());
+  const minutes = Number(parts.pop());
+  const hours = parts.length ? Number(parts.pop()) : 0;
+  if (![hours, minutes, seconds].every(Number.isFinite)) return 0;
+
+  return hours * 3600 + minutes * 60 + seconds;
 }
 
 function cleanSubtitleText(text) {
@@ -161,8 +213,8 @@ function cleanSubtitleText(text) {
   return text.replace(/<[^>]*>/g, "").trim();
 }
 
-function parseWebVTT(vttContent) {
-  const lines = vttContent.split("\n");
+function parseWebVTT(vttContent, timeOffset = 0) {
+  const lines = vttContent.replace(/\r/g, "").split("\n");
   const subtitles = [];
   let currentSubtitle = null;
   let skippingNote = false;
@@ -194,7 +246,7 @@ function parseWebVTT(vttContent) {
     }
 
     const timeMatch = line.match(
-      /(\d{2,}:\d{2}:\d{2}\.\d{3})\s+-->\s+(\d{2,}:\d{2}:\d{2}\.\d{3})/,
+      /((?:\d{2}:)?\d{2}:\d{2}\.\d{3})\s+-->\s+((?:\d{2}:)?\d{2}:\d{2}\.\d{3})/,
     );
 
     if (timeMatch) {
@@ -203,8 +255,8 @@ function parseWebVTT(vttContent) {
       }
 
       currentSubtitle = {
-        startTime: parseWebVTTTime(timeMatch[1]),
-        endTime: parseWebVTTTime(timeMatch[2]),
+        startTime: parseWebVTTTime(timeMatch[1]) + timeOffset,
+        endTime: parseWebVTTTime(timeMatch[2]) + timeOffset,
         text: "",
       };
       continue;
@@ -226,19 +278,142 @@ function parseWebVTT(vttContent) {
   return subtitles;
 }
 
-async function fetchSubtitleOptions(videoId) {
-  try {
-    const response = await fetch(`https://video.svt.se/video/${videoId}`);
-    if (!response.ok) {
-      throw new Error(`SVT video request failed with ${response.status}`);
+function parseHlsAttributeList(line) {
+  const attributes = {};
+  const value = line.slice(line.indexOf(":") + 1);
+  const attributePattern = /([A-Z0-9-]+)=("[^"]*"|[^,]*)/gi;
+  let match;
+
+  while ((match = attributePattern.exec(value))) {
+    attributes[match[1].toUpperCase()] = match[2].replace(/^"|"$/g, "");
+  }
+
+  return attributes;
+}
+
+function resolveHlsUrl(reference, baseUrl) {
+  const resolved = new URL(reference, baseUrl);
+  const base = new URL(baseUrl);
+  if (!resolved.search && base.search) resolved.search = base.search;
+  return resolved.href;
+}
+
+function parseHlsSubtitleOptions(masterPlaylist, masterUrl) {
+  return masterPlaylist
+    .replace(/\r/g, "")
+    .split("\n")
+    .filter((line) => line.startsWith("#EXT-X-MEDIA:"))
+    .map(parseHlsAttributeList)
+    .filter(
+      (attributes) =>
+        attributes.TYPE === "SUBTITLES" &&
+        attributes.URI &&
+        (["sv", "swe"].includes(
+          (attributes.LANGUAGE || "").toLowerCase(),
+        ) || attributes.NAME?.toLowerCase().includes("svenska")),
+    )
+    .map((attributes) => ({
+      url: resolveHlsUrl(attributes.URI, masterUrl),
+      label: attributes.NAME || "Svenska",
+      language: "sv",
+    }));
+}
+
+async function fetchSubtitleOptions(videoContext) {
+  if (videoContext.provider === "urplay") {
+    const sourceResponse = await fetch(
+      `https://media-api.urplay.se/config-streaming/v1/urplay/sources/${videoContext.providerVideoId}`,
+    );
+    if (!sourceResponse.ok) {
+      throw new Error(`UR Play source request failed (${sourceResponse.status})`);
     }
 
-    const data = await response.json();
-    return (data.subtitleReferences || []).filter((ref) => ref.language === "sv");
-  } catch (error) {
-    console.error("Error fetching subtitle options:", error);
-    return [];
+    const sourceData = await sourceResponse.json();
+    const masterUrl = sourceData.sources?.hls;
+    if (!masterUrl) return [];
+
+    const masterResponse = await fetch(masterUrl);
+    if (!masterResponse.ok) {
+      throw new Error(`UR Play playlist request failed (${masterResponse.status})`);
+    }
+
+    return parseHlsSubtitleOptions(await masterResponse.text(), masterUrl);
   }
+
+  const response = await fetch(
+    `https://video.svt.se/video/${videoContext.providerVideoId}`,
+  );
+  if (!response.ok) {
+    throw new Error(`SVT video request failed with ${response.status}`);
+  }
+
+  const data = await response.json();
+  return (data.subtitleReferences || []).filter((ref) => ref.language === "sv");
+}
+
+async function mapWithConcurrency(items, concurrency, callback) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+
+  async function worker() {
+    while (nextIndex < items.length) {
+      const index = nextIndex++;
+      results[index] = await callback(items[index], index);
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, () => worker()),
+  );
+  return results;
+}
+
+function getWebVttTimestampOffset(vttContent) {
+  const match = vttContent.match(
+    /X-TIMESTAMP-MAP\s*=\s*LOCAL:([^,\s]+)\s*,\s*MPEGTS:(\d+)/i,
+  );
+  if (!match) return 0;
+  return Number(match[2]) / 90000 - parseWebVTTTime(match[1]);
+}
+
+async function fetchHlsSubtitlePlaylist(playlistUrl, playlistContent) {
+  const segmentUrls = playlistContent
+    .replace(/\r/g, "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"))
+    .map((line) => resolveHlsUrl(line, playlistUrl));
+
+  const segmentContents = await mapWithConcurrency(
+    segmentUrls,
+    6,
+    async (segmentUrl) => {
+      const response = await fetch(segmentUrl);
+      if (!response.ok) {
+        throw new Error(`Subtitle segment request failed (${response.status})`);
+      }
+      return response.text();
+    },
+  );
+
+  const timestampOffsets = segmentContents.map(getWebVttTimestampOffset);
+  const timelineOrigin = timestampOffsets.find((offset) => offset !== 0) || 0;
+  const subtitleGroups = segmentContents.map((content, index) =>
+    parseWebVTT(content, timestampOffsets[index] - timelineOrigin),
+  );
+
+  const seen = new Set();
+  return subtitleGroups
+    .flat()
+    .sort((a, b) => a.startTime - b.startTime)
+    .filter((subtitle) => {
+      const key = `${subtitle.startTime.toFixed(3)}:${subtitle.endTime.toFixed(
+        3,
+      )}:${subtitle.text}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 }
 
 async function fetchSubtitle(subtitleUrl) {
@@ -250,7 +425,12 @@ async function fetchSubtitle(subtitleUrl) {
       throw new Error(`Subtitle request failed with ${response.status}`);
     }
 
-    return parseWebVTT(await response.text());
+    const content = await response.text();
+    if (content.trimStart().startsWith("#EXTM3U")) {
+      return fetchHlsSubtitlePlaylist(subtitleUrl, content);
+    }
+
+    return parseWebVTT(content);
   } catch (error) {
     console.error("Error fetching subtitles:", error);
     return [];
@@ -386,20 +566,20 @@ async function getSubtitleForTime(tabId, time) {
 }
 
 async function handleFetchSubtitleOptions(tabId, sender, request) {
-  const videoId = await getVideoIdForRequest(sender, request);
-  if (!videoId) {
+  const videoContext = await getVideoContextForRequest(tabId, sender, request);
+  if (!videoContext) {
     return { subtitleOptions: [] };
   }
 
-  await updateTabState(tabId, { videoId });
-  return { subtitleOptions: await fetchSubtitleOptions(videoId) };
+  await updateTabState(tabId, { videoId: videoContext.videoId });
+  return { subtitleOptions: await fetchSubtitleOptions(videoContext) };
 }
 
 async function handleLoadSubtitle(tabId, sender, request) {
-  const videoId = await getVideoIdForRequest(sender, request);
+  const videoContext = await getVideoContextForRequest(tabId, sender, request);
   const subtitleUrl = request.subtitleUrl;
 
-  if (!videoId) {
+  if (!videoContext) {
     return { loaded: false, error: "No video ID provided" };
   }
 
@@ -409,10 +589,10 @@ async function handleLoadSubtitle(tabId, sender, request) {
 
   const state = await getTabState(tabId);
   const sourceChanged =
-    videoId !== state.videoId || subtitleUrl !== state.subtitleUrl;
+    videoContext.videoId !== state.videoId || subtitleUrl !== state.subtitleUrl;
 
   await updateTabState(tabId, {
-    videoId,
+    videoId: videoContext.videoId,
     subtitleUrl,
     subtitles: sourceChanged ? [] : state.subtitles,
     cache: sourceChanged ? {} : state.cache,
@@ -434,19 +614,27 @@ async function handleLoadSubtitle(tabId, sender, request) {
 }
 
 async function handleVideoFound(tabId, sender, request) {
-  const videoId = await getVideoIdForRequest(sender, request);
-  if (!videoId) {
+  const videoContext = await getVideoContextForRequest(tabId, sender, request);
+  if (!videoContext) {
     return { subtitleOptions: [] };
   }
 
-  await updateTabState(tabId, { videoId });
+  const state = await getTabState(tabId);
+  if (state.videoId !== videoContext.videoId) {
+    await updateTabState(tabId, {
+      videoId: videoContext.videoId,
+      subtitleUrl: null,
+      subtitles: [],
+      cache: {},
+    });
+  }
 
   const translatorReady = await initTranslator(tabId);
   if (!translatorReady) {
     return { subtitleOptions: [], error: "Translator not available" };
   }
 
-  return { subtitleOptions: await fetchSubtitleOptions(videoId) };
+  return { subtitleOptions: await fetchSubtitleOptions(videoContext) };
 }
 
 async function handleTargetLanguageChange(tabId, request) {

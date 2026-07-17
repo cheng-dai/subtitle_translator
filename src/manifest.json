@@ -1,10 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "Subtitle Translate (SVT Play)",
-  "version": "1.5",
-  "description": "Add English subtitles to SVT Play videos",
+  "name": "Lingon",
+  "version": "1.6",
+  "description": "Learn languages while watching with real-time translated subtitles",
   "permissions": ["storage", "activeTab"],
-  "host_permissions": ["https://www.svtplay.se/*", "https://video.svt.se/*"],
+  "host_permissions": [
+    "https://*.svtplay.se/*",
+    "https://video.svt.se/*",
+    "https://*.urplay.se/*",
+    "https://*.ur.se/*"
+  ],
   "action": {
     "default_popup": "popup.html",
     "default_icon": {
@@ -15,7 +20,7 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://www.svtplay.se/*"],
+      "matches": ["https://*.svtplay.se/*", "https://*.urplay.se/*"],
       "js": ["content.js"],
       "css": ["content.css"],
       "run_at": "document_end"

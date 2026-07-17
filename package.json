@@ -7,7 +7,8 @@
     "dev": "vite build --watch",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "check": "bun run typecheck && bun run lint"
+    "check": "bun run typecheck && bun run lint",
+    "package": "bun run build && mkdir -p release && VERSION=$(node -p \"require('./src/manifest.json').version\") && cd dist && zip -r -FS \"../release/v${VERSION}.zip\" ."
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.4",

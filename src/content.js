@@ -9,9 +9,28 @@ let timeUpdateHandler = null; // Store reference to time update handler
 let videoObserver = null;
 // Message listener for communication with popup and background script
 let isDragging = false;
+let isResizingSubtitle = false;
 let dragOffset = { x: 0, y: 0 };
 let dragTimeout = null;
 let fontScale = 1;
+
+function getActiveVideoElement() {
+  const videos = Array.from(document.querySelectorAll("video"));
+  const visibleVideos = videos.filter((video) => {
+    const rect = video.getBoundingClientRect();
+    return (
+      rect.width > 0 && rect.height > 0 && video.getClientRects().length > 0
+    );
+  });
+
+  return (
+    visibleVideos.find((video) => !video.paused) ||
+    visibleVideos[0] ||
+    videos[0] ||
+    null
+  );
+}
+
 chrome.storage.local.get(["fontScale"], (result) => {
   if (result.fontScale) {
     fontScale = result.fontScale;
@@ -19,71 +38,73 @@ chrome.storage.local.get(["fontScale"], (result) => {
 });
 
 const detectVideoPage = () => {
-  return /\/(video|klipp)\/[^/?]+/.test(window.location.href);
-};
-
-// Listen for back/forward button navigation
-window.addEventListener("popstate", () => {
-  console.log("🔙 Popstate event (back/forward button)");
-  handleVideoIdChange();
-});
-
-// Initialize when DOM is ready
-console.log("SVT Play Subtitle Extension loaded");
-console.log("Current URL:", window.location.href);
-
-// Set up navigation monitoring for SPA
-setupNavigationMonitoring();
-
-// Check if we're on a video page and set up detection
-if (detectVideoPage()) {
-  console.log("on video page");
-  currentVideoId = getVideoIdFromUrl(window.location.href);
-  console.log("Initial video ID:", currentVideoId);
-  addVideoObserver();
-
-  // Also check for existing video immediately
-  const existingVideo = document.querySelector("video");
-  if (existingVideo) {
-    console.log("Video found on page load");
-    initializeSubtitleSystem();
+  try {
+    const parsedUrl = new URL(window.location.href);
+    const hostname = parsedUrl.hostname.replace(/^www\./, "");
+    return (
+      getVideoIdFromUrl(window.location.href) !== null ||
+      (hostname === "urplay.se" &&
+        /\/serie\/\d+(?:[-/]|$)/i.test(parsedUrl.pathname))
+    );
+  } catch {
+    return false;
   }
-} else {
-  console.log("not on video page");
-}
-
-function saveSubtitlePosition(containerCenterX, relativeY) {
-  chrome.storage.local.set({
-    subtitlePosition: { x: containerCenterX, y: relativeY },
-  });
-}
-
-// Add window resize listener for responsive subtitle styling
-window.addEventListener("resize", () => {
-  // Debounce the resize event to avoid excessive updates
-  clearTimeout(window.subtitleResizeTimeout);
-  window.subtitleResizeTimeout = setTimeout(updateSubtitleContainerStyles, 150);
-});
+};
 
 // Helper function to get video ID from URL
 function getVideoIdFromUrl(url) {
-  const match = url.match(/\/(?:video|klipp)\/([^/?]+)/);
-  return match?.[1] ?? null;
+  try {
+    const parsedUrl = new URL(url);
+    const hostname = parsedUrl.hostname.replace(/^www\./, "");
+
+    if (hostname === "svtplay.se") {
+      const match = parsedUrl.pathname.match(/\/(?:video|klipp)\/([^/?]+)/);
+      return match ? `svt:${match[1]}` : null;
+    }
+
+    if (hostname === "urplay.se") {
+      const match = parsedUrl.pathname.match(/\/program\/(\d+)(?:[-/]|$)/i);
+      if (match) return `urplay:${match[1]}`;
+
+      if (/\/serie\/\d+(?:[-/]|$)/i.test(parsedUrl.pathname)) {
+        const activeProductId = document
+          .querySelector("[data-trk-share-product-id]")
+          ?.getAttribute("data-trk-share-product-id");
+        return /^\d+$/.test(activeProductId || "")
+          ? `urplay:${activeProductId}`
+          : null;
+      }
+    }
+  } catch (error) {
+    console.warn("Unable to parse video URL:", error);
+  }
+
+  return null;
 }
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   try {
     if (request.action === "initialCheck") {
       console.log("initialCheck is called");
-      const video = document.querySelector("video");
+      const video = getActiveVideoElement();
       if (video) {
         console.log("Video found when initialCheck is called");
-        sendResponse({ videoDetected: true });
+        sendResponse({
+          videoDetected: true,
+          videoId: getVideoIdFromUrl(window.location.href),
+        });
         return true;
       } else {
         console.log("No video found immediately, attempting retry detection");
         sendResponse({ videoDetected: false });
         return true;
       }
+    }
+    if (request.action === "getVideoContext") {
+      sendResponse({
+        videoId: getVideoIdFromUrl(window.location.href),
+        videoDetected: Boolean(getActiveVideoElement()),
+      });
+      return true;
     }
     if (request.action === "toggleSubtitles") {
       if (request.enabled) {
@@ -100,7 +121,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       }
     }
     if (request.action === "updateFontScale") {
-      const fontScale = request.fontScale;
+      fontScale = request.fontScale;
       console.log("Updating font scale to:", fontScale);
       const container = document.getElementById("svt-english-subtitles");
       if (container) {
@@ -114,7 +135,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
     if (request.action === "updateSubtitleTrack") {
       const newSubtitleUrl = request.subtitleUrl;
-      console.log("Updating subtitle track to:", newSubtitleUrl);
+      console.log("Updating subtitle track");
 
       // Reset subtitle system to clear old subtitle data
       resetSubtitleSystem();
@@ -153,9 +174,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       })();
       return true;
     }
-    if (request.action === "changeTargetLanguage") {
+    if (request.action === "languageChanging") {
       // Show immediate loading indicator when language is changing
-      console.log("Target language changing to:", request.targetLanguage);
+      console.log("Language changing to:", request.newLanguage);
       if (currentVideo && currentSubtitleContainer) {
         // Get language name from the language code
         const languageNames = {
@@ -198,7 +219,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           vi: "Vietnamese",
         };
         const languageName =
-          languageNames[request.targetLanguage] || request.targetLanguage;
+          languageNames[request.newLanguage] || request.newLanguage;
 
         // Show loading indicator immediately
         currentSubtitleContainer.style.display = "block";
@@ -317,7 +338,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           document.head.appendChild(style);
         }
       }
-      sendResponse({ success: true });
       return true;
     }
     if (request.action === "refreshCurrentSubtitle") {
@@ -368,6 +388,89 @@ async function safeSendMessage(message) {
   });
 }
 
+function makeFontSizeResizable(container, handle) {
+  handle.addEventListener("mousedown", (event) => {
+    if (event.button !== 0) return;
+
+    isResizingSubtitle = true;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const startScale = fontScale;
+
+    const handleResize = (moveEvent) => {
+      const horizontalDelta = moveEvent.clientX - startX;
+      const verticalDelta = moveEvent.clientY - startY;
+      const diagonalDelta = (horizontalDelta + verticalDelta) / 2;
+      fontScale = Math.min(
+        3,
+        Math.max(0.5, startScale + diagonalDelta / 100)
+      );
+
+      const { fontSize } = getResponsiveSubtitleStyles(fontScale);
+      container.style.fontSize = `${fontSize}px`;
+      moveEvent.preventDefault();
+    };
+
+    const finishResize = (upEvent) => {
+      isResizingSubtitle = false;
+      fontScale = Math.round(fontScale * 100) / 100;
+      chrome.storage.local.set({ fontScale });
+      document.removeEventListener("mousemove", handleResize);
+      document.removeEventListener("mouseup", finishResize);
+      upEvent.preventDefault();
+    };
+
+    document.addEventListener("mousemove", handleResize);
+    document.addEventListener("mouseup", finishResize);
+    event.preventDefault();
+    event.stopPropagation();
+  });
+}
+
+function ensureSubtitleContent(container) {
+  let textElement = container.querySelector("[data-translated-subtitle-text]");
+  let resizeHandle = container.querySelector("[data-subtitle-resize-handle]");
+
+  if (!textElement || !resizeHandle) {
+    container.replaceChildren();
+
+    textElement = document.createElement("span");
+    textElement.dataset.translatedSubtitleText = "true";
+    container.appendChild(textElement);
+
+    resizeHandle = document.createElement("div");
+    resizeHandle.dataset.subtitleResizeHandle = "true";
+    resizeHandle.className = "subtitle-resize-handle";
+    resizeHandle.title = "Drag to resize subtitle text";
+    resizeHandle.setAttribute("aria-label", "Resize translated subtitles");
+    container.appendChild(resizeHandle);
+    makeFontSizeResizable(container, resizeHandle);
+  }
+
+  return textElement;
+}
+
+function setTranslatedSubtitleText(container, text) {
+  ensureSubtitleContent(container).textContent = text;
+}
+
+function ensureSubtitleIsInsideVideo(video, subtitleContainer) {
+  const videoRect = video.getBoundingClientRect();
+  const subtitleRect = subtitleContainer.getBoundingClientRect();
+  const isOutsideVideo =
+    subtitleRect.right <= videoRect.left ||
+    subtitleRect.left >= videoRect.right ||
+    subtitleRect.bottom <= videoRect.top ||
+    subtitleRect.top >= videoRect.bottom;
+
+  if (isOutsideVideo) {
+    subtitleContainer.style.left = "50%";
+    subtitleContainer.style.top = "auto";
+    subtitleContainer.style.bottom = "20px";
+    subtitleContainer.style.transform = "translateX(-50%)";
+  }
+}
+
 // Function to handle video time updates
 function handleTimeUpdate(video, subtitleContainer) {
   const currentTime = video.currentTime;
@@ -395,14 +498,21 @@ function handleTimeUpdate(video, subtitleContainer) {
 
       if (response && response.translatedText) {
         subtitleContainer.style.display = "block";
-        subtitleContainer.textContent = response.translatedText;
+        setTranslatedSubtitleText(
+          subtitleContainer,
+          response.translatedText
+        );
+        ensureSubtitleIsInsideVideo(video, subtitleContainer);
       } else {
-        if (!isDragging) {
-          subtitleContainer.textContent = "";
+        if (!isDragging && !isResizingSubtitle) {
+          setTranslatedSubtitleText(subtitleContainer, "");
           subtitleContainer.style.display = "none";
         } else {
           // Keep container visible with placeholder text during dragging
-          subtitleContainer.textContent = "Drag to position";
+          setTranslatedSubtitleText(
+            subtitleContainer,
+            isResizingSubtitle ? "Drag to resize" : "Drag to position"
+          );
           subtitleContainer.style.display = "block";
           // Optionally add a subtle background to make it more visible
           subtitleContainer.style.background = "rgba(0, 0, 0, 0.3)";
@@ -435,15 +545,8 @@ function handleTimeUpdate(video, subtitleContainer) {
 
 // Function to initialize subtitle system
 async function initializeSubtitleSystem(subtitleUrl = null) {
-  if (subtitleInitializationInProgress) {
-    console.log("Subtitle initialization already in progress");
-    return false;
-  }
-
-  subtitleInitializationInProgress = true;
-
   try {
-    const video = document.querySelector("video");
+    const video = getActiveVideoElement();
     if (!video) {
       return false;
     }
@@ -456,16 +559,26 @@ async function initializeSubtitleSystem(subtitleUrl = null) {
     currentVideoId = getVideoIdFromUrl(window.location.href);
 
     // Check if subtitles are already initialized
-    const existingContainer = document.getElementById("svt-english-subtitles");
+    const existingContainer =
+      document.getElementById("svt-english-subtitles") ||
+      currentSubtitleContainer;
     if (existingContainer) {
+      const videoParent = video.parentElement;
+      if (!videoParent) return false;
+
+      // UR Play may replace or reparent its player when fullscreen changes.
+      if (existingContainer.parentElement !== videoParent) {
+        videoParent.appendChild(existingContainer);
+      }
+
       // Store references for existing container
+      if (currentVideo && timeUpdateHandler) {
+        currentVideo.removeEventListener("timeupdate", timeUpdateHandler);
+      }
       currentVideo = video;
       currentSubtitleContainer = existingContainer;
 
       // Reattach time update handler
-      if (timeUpdateHandler) {
-        video.removeEventListener("timeupdate", timeUpdateHandler);
-      }
       timeUpdateHandler = () => handleTimeUpdate(video, existingContainer);
       video.addEventListener("timeupdate", timeUpdateHandler);
 
@@ -482,10 +595,9 @@ async function initializeSubtitleSystem(subtitleUrl = null) {
     try {
       const response = await safeSendMessage({
         action: "videoFound",
+        videoId: currentVideoId,
       });
-      console.log("response in initializeSubtitleSystem", response);
-
-      const subtitleOptions = response?.subtitleOptions ?? [];
+      const subtitleOptions = response?.subtitleOptions || [];
 
       if (subtitleOptions.length === 0) {
         console.log(
@@ -532,7 +644,6 @@ async function initializeSubtitleSystem(subtitleUrl = null) {
         const savedSubtitleOption =
           savedSettings.selectedSubtitleUrl ||
           savedSettings.selectedSubtitleOption;
-        console.log("savedSubtitleOption", savedSubtitleOption);
         const savedOption = subtitleOptions.find(
           (option) =>
             option.url === savedSubtitleOption ||
@@ -543,7 +654,6 @@ async function initializeSubtitleSystem(subtitleUrl = null) {
         );
         selectedSubtitle =
           savedOption?.url ?? closedCaptionOption?.url ?? subtitleOptions[0].url;
-        console.log("selectedSubtitle", selectedSubtitle);
         const loadResponse = await safeSendMessage({
           action: "loadSubtitle",
           videoId: currentVideoId,
@@ -564,8 +674,6 @@ async function initializeSubtitleSystem(subtitleUrl = null) {
   } catch (error) {
     console.error("Error in initializeSubtitleSystem:", error);
     return false;
-  } finally {
-    subtitleInitializationInProgress = false;
   }
 }
 
@@ -608,6 +716,7 @@ async function waitForVideoReady(video, timeout = 5000) {
 // Function to reset subtitle system state (useful for page navigation)
 function resetSubtitleSystem() {
   console.log("resetting subtitle system");
+  subtitleInitializationInProgress = false;
   selectedSubtitle = null;
   lastSubtitleTime = 0;
   subtitleRequestInProgress = false;
@@ -749,7 +858,7 @@ function makeDraggable(container) {
   function handleMouseMove(e) {
     if (!isDragging) return;
 
-    const video = document.querySelector("video");
+    const video = getActiveVideoElement();
     if (!video) return;
 
     const videoRect = video.getBoundingClientRect();
@@ -783,7 +892,7 @@ function makeDraggable(container) {
 
     // Save the new position
     const rect = container.getBoundingClientRect();
-    const videoRect = document.querySelector("video")?.getBoundingClientRect();
+    const videoRect = getActiveVideoElement()?.getBoundingClientRect();
 
     if (videoRect) {
       const containerCenterX = rect.left + rect.width / 2 - videoRect.left;
@@ -852,13 +961,14 @@ async function initSubtitleContainer() {
   const existingContainer = document.getElementById("svt-english-subtitles");
   if (existingContainer) {
     // Clear any existing content when reusing container
-    existingContainer.textContent = "";
+    setTranslatedSubtitleText(existingContainer, "");
     return existingContainer;
   }
 
   const container = document.createElement("div");
   container.id = "svt-english-subtitles";
   makeDraggable(container);
+  ensureSubtitleContent(container);
 
   // Load saved position
   const savedPosition = await loadSubtitlePosition();
@@ -936,6 +1046,29 @@ function updateSubtitleContainerStyles() {
   container.style.maxWidth = responsiveStyles.maxWidth;
 }
 
+// SPA-compatible video detection and subtitle system
+
+// Function to check if we're on a video page (already declared above)
+
+// Function to initialize subtitle system for current video
+async function initializeSubtitleSystemForCurrentVideo() {
+  console.log("Initializing subtitle system for video");
+  subtitleInitializationInProgress = true;
+
+  try {
+    const result = await initializeSubtitleSystem();
+    if (result && !result.noSubtitles) {
+      console.log("Subtitle system initialized successfully");
+    } else if (result && result.noSubtitles) {
+      console.log("No subtitles available for this video");
+    }
+  } catch (error) {
+    console.error("Error initializing subtitle system:", error);
+  } finally {
+    subtitleInitializationInProgress = false;
+  }
+}
+
 // Function to watch for video elements dynamically
 function addVideoObserver() {
   if (videoObserver) {
@@ -947,9 +1080,11 @@ function addVideoObserver() {
       mutation.addedNodes.forEach((node) => {
         if (node.nodeType === Node.ELEMENT_NODE) {
           // Check if the added node is a video or contains a video
-          const videos = node.tagName === "VIDEO" ? [node] : [];
-          if (node.querySelectorAll) {
-            videos.push(...node.querySelectorAll("video"));
+          const videos = node.querySelectorAll
+            ? Array.from(node.querySelectorAll("video"))
+            : [];
+          if (node.tagName === "VIDEO") {
+            videos.push(node);
           }
           if (detectVideoPage() && videos.length > 0) {
             console.log("New video element detected via MutationObserver");
@@ -965,16 +1100,23 @@ function addVideoObserver() {
 
                 if (
                   result.subtitlesEnabled &&
-                  !document.getElementById("svt-english-subtitles")
+                  !subtitleInitializationInProgress
                 ) {
-                  // Initialize subtitles for the newly detected video
-                  initializeSubtitleSystem();
+                  const activeVideo = getActiveVideoElement();
+                  const container =
+                    document.getElementById("svt-english-subtitles") ||
+                    currentSubtitleContainer;
+                  const playerChanged = currentVideo !== activeVideo;
+                  const overlayDetached = !container?.isConnected;
+                  const overlayOnWrongPlayer =
+                    container &&
+                    container.parentElement !== activeVideo?.parentElement;
 
-                  // Stop observing once video is found and subtitle system is initialized
-                  if (videoObserver) {
-                    videoObserver.disconnect();
-                    videoObserver = null;
-                    console.log("Video observer stopped after finding video");
+                  if (
+                    activeVideo &&
+                    (playerChanged || overlayDetached || overlayOnWrongPlayer)
+                  ) {
+                    initializeSubtitleSystemForCurrentVideo();
                   }
                 }
               });
@@ -1027,12 +1169,12 @@ function handleVideoIdChange() {
           addVideoObserver();
 
           // Also check if video already exists (common in SPAs)
-          const existingVideo = document.querySelector("video");
+          const existingVideo = getActiveVideoElement();
           if (existingVideo) {
             console.log(
               "✅ Video element already exists, initializing immediately"
             );
-            initializeSubtitleSystem();
+            initializeSubtitleSystemForCurrentVideo();
           }
         } else {
           console.log("⏸️ Subtitles disabled, skipping initialization");
@@ -1067,19 +1209,100 @@ function setupNavigationMonitoring() {
   // Fallback: Poll for URL changes (catches SPA navigation)
   setInterval(() => {
     const currentUrl = location.href;
+    const newVideoId = getVideoIdFromUrl(currentUrl);
     if (currentUrl !== lastUrl) {
-      console.log("🔴 URL change detected:", lastUrl, "→", currentUrl);
+      console.log("🔴 URL changed detected:", lastUrl, "→", currentUrl);
       lastUrl = currentUrl;
+    }
 
-      const newVideoId = getVideoIdFromUrl(currentUrl);
-      console.log("newVideoId", newVideoId);
-      console.log("lastVideoId", lastVideoId);
-      if (newVideoId !== lastVideoId) {
-        lastVideoId = newVideoId;
-        handleVideoIdChange();
-      }
+    // UR Play series pages can switch episodes without changing the URL.
+    if (newVideoId !== lastVideoId) {
+      lastVideoId = newVideoId;
+      handleVideoIdChange();
     }
   }, 500); // Check every 500ms
 
   console.log("✅ URL change monitoring active (polling every 500ms)");
 }
+
+function scheduleSubtitleReattachment() {
+  [0, 150, 500].forEach((delay) => {
+    setTimeout(() => {
+      chrome.storage.local.get(["subtitlesEnabled"], (result) => {
+        if (
+          !result.subtitlesEnabled ||
+          !detectVideoPage() ||
+          subtitleInitializationInProgress
+        ) {
+          return;
+        }
+
+        const video = getActiveVideoElement();
+        const container =
+          document.getElementById("svt-english-subtitles") ||
+          currentSubtitleContainer;
+        if (!video) return;
+
+        const playerChanged = currentVideo !== video;
+        const overlayDetached = !container?.isConnected;
+        const overlayOnWrongPlayer =
+          container && container.parentElement !== video.parentElement;
+
+        if (playerChanged || overlayDetached || overlayOnWrongPlayer) {
+          console.log("Player layout changed, reattaching subtitles");
+          initializeSubtitleSystemForCurrentVideo();
+        }
+      });
+    }, delay);
+  });
+}
+
+// Listen for back/forward button navigation
+window.addEventListener("popstate", () => {
+  console.log("🔙 Popstate event (back/forward button)");
+  handleVideoIdChange();
+});
+
+// UR Play can replace or reparent the video when entering/exiting fullscreen.
+document.addEventListener("fullscreenchange", scheduleSubtitleReattachment);
+document.addEventListener(
+  "webkitfullscreenchange",
+  scheduleSubtitleReattachment
+);
+
+// Initialize when DOM is ready
+console.log("SVT Play Subtitle Extension loaded");
+console.log("Current URL:", window.location.href);
+
+// Set up navigation monitoring for SPA
+setupNavigationMonitoring();
+
+// Check if we're on a video page and set up detection
+if (detectVideoPage()) {
+  console.log("on video page");
+  currentVideoId = getVideoIdFromUrl(window.location.href);
+  console.log("Initial video ID:", currentVideoId);
+  addVideoObserver();
+
+  // Also check for existing video immediately
+  const existingVideo = getActiveVideoElement();
+  if (existingVideo) {
+    console.log("Video found on page load");
+    initializeSubtitleSystemForCurrentVideo();
+  }
+} else {
+  console.log("not on video page");
+}
+
+function saveSubtitlePosition(containerCenterX, relativeY) {
+  chrome.storage.local.set({
+    subtitlePosition: { x: containerCenterX, y: relativeY },
+  });
+}
+
+// Add window resize listener for responsive subtitle styling
+window.addEventListener("resize", () => {
+  // Debounce the resize event to avoid excessive updates
+  clearTimeout(window.subtitleResizeTimeout);
+  window.subtitleResizeTimeout = setTimeout(updateSubtitleContainerStyles, 150);
+});

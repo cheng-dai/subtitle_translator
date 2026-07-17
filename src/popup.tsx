@@ -17,7 +17,7 @@ interface VideoStatus {
   type?: "success" | "error" | "info";
 }
 
-const EXTENSION_VERSION = "1.5";
+const EXTENSION_VERSION = chrome.runtime.getManifest().version;
 
 const Popup = () => {
   const [recentTargetLanguages, setRecentTargetLanguages] = useState<string[]>(
@@ -49,6 +49,7 @@ const Popup = () => {
         "targetLanguage",
         "showChangelog",
         "previousVersion",
+        "fontScale",
       ]);
       const enabled = savedSettings.subtitlesEnabled ?? false;
       setSubtitlesEnabled(enabled as boolean);
@@ -60,6 +61,7 @@ const Popup = () => {
           savedSettings.selectedSubtitleOption) as string) ?? "closed",
       );
       setTargetLanguage((savedSettings.targetLanguage as string) ?? "en");
+      setFontScale((savedSettings.fontScale as number) ?? 1);
 
       // Check if we should show changelog
       if (savedSettings.showChangelog) {
@@ -92,7 +94,7 @@ const Popup = () => {
         { action: "initialCheck" },
         (response) => {
           if (response && response.videoDetected) {
-            loadSubtitleOptions();
+            loadSubtitleOptions(response.videoId);
           } else if (response && !response.videoDetected) {
             setVideoStatus({ text: "No video detected", type: "info" });
           } else {
@@ -103,7 +105,7 @@ const Popup = () => {
     });
   };
 
-  const loadSubtitleOptions = () => {
+  const loadSubtitleOptions = (videoId?: string) => {
     console.log("Loading subtitle options...");
 
     const timeout = setTimeout(() => {
@@ -114,45 +116,54 @@ const Popup = () => {
       setShowSubtitleSelect(false);
     }, 10000);
 
-    chrome.runtime.sendMessage({ action: "videoFound" }, (response) => {
-      clearTimeout(timeout);
-      if (chrome.runtime.lastError) {
-        console.error(
-          "Error loading subtitle options:",
-          chrome.runtime.lastError,
-        );
-        setVideoStatus({
-          text: "Error loading subtitles",
-          type: "error",
-        });
-        setShowSubtitleSelect(false);
-        return;
-      }
+    chrome.runtime.sendMessage(
+      { action: "videoFound", videoId },
+      (response) => {
+        clearTimeout(timeout);
+        if (chrome.runtime.lastError) {
+          console.error(
+            "Error loading subtitle options:",
+            chrome.runtime.lastError,
+          );
+          setVideoStatus({
+            text: "Error loading subtitles",
+            type: "error",
+          });
+          setShowSubtitleSelect(false);
+          return;
+        }
 
-      if (
-        response &&
-        response.subtitleOptions &&
-        response.subtitleOptions.length > 0
-      ) {
-        setSubtitleOptions(response.subtitleOptions);
-        setShowSubtitleSelect(true);
-      } else if (response && response.error) {
-        setVideoStatus({
-          text:
-            response.error === "Translator not available"
-              ? "Translation service not available"
-              : "Error loading subtitles",
-          type: "error",
-        });
-        setShowSubtitleSelect(false);
-      } else {
-        setVideoStatus({
-          text: "No subtitles available for this video",
-          type: "info",
-        });
-        setShowSubtitleSelect(false);
-      }
-    });
+        if (
+          response &&
+          response.subtitleOptions &&
+          response.subtitleOptions.length > 0
+        ) {
+          setSubtitleOptions(response.subtitleOptions);
+          setShowSubtitleSelect(true);
+        } else if (!response) {
+          setVideoStatus({
+            text: "Extension background did not respond",
+            type: "error",
+          });
+          setShowSubtitleSelect(false);
+        } else if (response.error) {
+          setVideoStatus({
+            text:
+              response.error === "Translator not available"
+                ? "Translation service not available"
+                : "Error loading subtitles",
+            type: "error",
+          });
+          setShowSubtitleSelect(false);
+        } else {
+          setVideoStatus({
+            text: "No subtitles available for this video",
+            type: "info",
+          });
+          setShowSubtitleSelect(false);
+        }
+      },
+    );
   };
 
   const handleSubtitleToggle = (enabled: boolean) => {
@@ -261,11 +272,15 @@ const Popup = () => {
     });
 
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]?.id && tabs[0].url?.includes("svtplay.se")) {
+      if (
+        tabs[0]?.id &&
+        (tabs[0].url?.includes("svtplay.se") ||
+          tabs[0].url?.includes("urplay.se"))
+      ) {
         chrome.tabs
           .sendMessage(tabs[0].id, {
-            action: "changeTargetLanguage",
-            targetLanguage: langCode,
+            action: "languageChanging",
+            newLanguage: langCode,
           })
           .catch((error) => {
             console.log(
@@ -330,7 +345,7 @@ const Popup = () => {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <h1 className="text-sm font-semibold leading-tight">
-              Subtitle Translate
+              Lingon
             </h1>
           </div>
           <button

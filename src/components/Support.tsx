@@ -4,8 +4,6 @@ interface SupportProps {
   onClose: () => void;
 }
 
-const SWISH_QR_SRC = "swish-qr.png";
-
 const Support = ({ onClose }: SupportProps) => {
   const [swishQrAvailable, setSwishQrAvailable] = useState(true);
 

@@ -11,6 +11,28 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: "1.6",
+    date: "2026-07-17",
+    changes: [
+      {
+        type: "feature",
+        description: "Added translated subtitle support for UR Play programs and series",
+      },
+      {
+        type: "feature",
+        description: "Subtitle text can now be resized by dragging the corner of the overlay",
+      },
+      {
+        type: "fix",
+        description: "Translated subtitles now follow the active player after fullscreen changes",
+      },
+      {
+        type: "improvement",
+        description: "Renamed the extension to Lingon",
+      },
+    ],
+  },
+  {
     version: "1.5",
     date: "2026-07-03",
     changes: [

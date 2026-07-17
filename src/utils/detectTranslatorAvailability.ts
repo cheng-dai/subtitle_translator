@@ -114,7 +114,6 @@ export async function getAvailableTargetsFor(sourceLanguage: string) {
     // ... add more codes as needed
   ];
 
-  console.log("in function", langs.length);
   const checks = langs
     .filter((t) => t !== sourceLanguage)
     .map(async (targetLanguage) => {
@@ -123,9 +122,7 @@ export async function getAvailableTargetsFor(sourceLanguage: string) {
           sourceLanguage,
           targetLanguage,
         });
-        // We treat 'available' as success. You might also consider 'downloadable'
-        if (availability === "downloadable") {
-          console.log(targetLanguage, "works");
+        if (availability === "available" || availability === "downloadable") {
           return targetLanguage;
         } else {
           return null;
@@ -141,6 +138,5 @@ export async function getAvailableTargetsFor(sourceLanguage: string) {
 
   const results = await Promise.all(checks);
   const available = results.filter((t) => t);
-  console.log(`Available targets for "${sourceLanguage}":`, available);
   return available;
 }

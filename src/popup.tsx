@@ -1,8 +1,11 @@
 import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import LanguageSelector from "@/components/LanguageSelector";
+import LanguageSelector, {
+  getLanguageName,
+} from "@/components/LanguageSelector";
+import Changelog from "@/components/Changelog";
+import Support from "@/components/Support";
 import "./popup.css";
-import { Button } from "@/components/ui/button";
 
 interface SubtitleOption {
   url: string;
@@ -11,48 +14,77 @@ interface SubtitleOption {
 
 interface VideoStatus {
   text: string;
+  type?: "success" | "error" | "info";
 }
+
+const EXTENSION_VERSION = "1.5";
 
 const Popup = () => {
   const [recentTargetLanguages, setRecentTargetLanguages] = useState<string[]>(
-    []
+    [],
   );
   const [subtitlesEnabled, setSubtitlesEnabled] = useState(false);
   const [subtitleOptions, setSubtitleOptions] = useState<SubtitleOption[]>([]);
   const [selectedSubtitleOption, setSelectedSubtitleOption] =
     useState("closed");
-  const [selectedLanguage, setSelectedLanguage] = useState("en");
+  const [targetLanguage, setTargetLanguage] = useState("en");
   const [isLanguageLoading, setIsLanguageLoading] = useState(false);
   const [videoStatus, setVideoStatus] = useState<VideoStatus>({
     text: "",
   });
   const [showSubtitleSelect, setShowSubtitleSelect] = useState(false);
   const [fontScale, setFontScale] = useState(1);
+  const [showChangelog, setShowChangelog] = useState(false);
+  const [showSupport, setShowSupport] = useState(false);
+  const [previousVersion, setPreviousVersion] = useState<string | undefined>();
 
   // Load saved state on component mount
   useEffect(() => {
-    // First load the global settings
     (async () => {
       const savedSettings = await chrome.storage.local.get([
         "subtitlesEnabled",
         "recentTargetLanguages",
         "selectedSubtitleOption",
+        "selectedSubtitleUrl",
         "targetLanguage",
+        "showChangelog",
+        "previousVersion",
       ]);
       const enabled = savedSettings.subtitlesEnabled ?? false;
       setSubtitlesEnabled(enabled as boolean);
       setRecentTargetLanguages(
-        (savedSettings.recentTargetLanguages as string[]) ?? []
+        (savedSettings.recentTargetLanguages as string[]) ?? [],
       );
       setSelectedSubtitleOption(
-        (savedSettings.selectedSubtitleOption as string) ?? "closed"
+        ((savedSettings.selectedSubtitleUrl ||
+          savedSettings.selectedSubtitleOption) as string) ?? "closed",
       );
-      setSelectedLanguage((savedSettings.targetLanguage as string) ?? "en");
+      setTargetLanguage((savedSettings.targetLanguage as string) ?? "en");
+
+      // Check if we should show changelog
+      if (savedSettings.showChangelog) {
+        setShowChangelog(true);
+        setPreviousVersion(savedSettings.previousVersion as string | undefined);
+      }
+
       if (enabled) {
         checkVideoAndLoadOptions();
       }
     })();
   }, []);
+
+  const handleCloseChangelog = async () => {
+    setShowChangelog(false);
+    // Mark changelog as seen
+    await chrome.storage.local.set({ showChangelog: false });
+    // Clear the badge
+    await chrome.action.setBadgeText({ text: "" });
+  };
+
+  const handleOpenChangelog = () => {
+    setShowChangelog(true);
+  };
+
   const checkVideoAndLoadOptions = () => {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       chrome.tabs.sendMessage(
@@ -62,11 +94,11 @@ const Popup = () => {
           if (response && response.videoDetected) {
             loadSubtitleOptions();
           } else if (response && !response.videoDetected) {
-            setVideoStatus({ text: "No video detected" });
+            setVideoStatus({ text: "No video detected", type: "info" });
           } else {
-            setVideoStatus({ text: "Unknown" });
+            setVideoStatus({ text: "Unknown", type: "info" });
           }
-        }
+        },
       );
     });
   };
@@ -74,23 +106,24 @@ const Popup = () => {
   const loadSubtitleOptions = () => {
     console.log("Loading subtitle options...");
 
-    // Set a timeout to prevent hanging
     const timeout = setTimeout(() => {
       setVideoStatus({
         text: "Loading subtitles timed out",
+        type: "error",
       });
       setShowSubtitleSelect(false);
-    }, 10000); // 10 second timeout
+    }, 10000);
 
     chrome.runtime.sendMessage({ action: "videoFound" }, (response) => {
-      clearTimeout(timeout); // Clear timeout when we get a response
+      clearTimeout(timeout);
       if (chrome.runtime.lastError) {
         console.error(
           "Error loading subtitle options:",
-          chrome.runtime.lastError
+          chrome.runtime.lastError,
         );
         setVideoStatus({
           text: "Error loading subtitles",
+          type: "error",
         });
         setShowSubtitleSelect(false);
         return;
@@ -109,11 +142,13 @@ const Popup = () => {
             response.error === "Translator not available"
               ? "Translation service not available"
               : "Error loading subtitles",
+          type: "error",
         });
         setShowSubtitleSelect(false);
       } else {
         setVideoStatus({
           text: "No subtitles available for this video",
+          type: "info",
         });
         setShowSubtitleSelect(false);
       }
@@ -131,7 +166,6 @@ const Popup = () => {
       setVideoStatus({ text: "" });
     }
 
-    // Send message to content script
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       chrome.tabs.sendMessage(tabs[0]?.id || 0, {
         action: "toggleSubtitles",
@@ -140,29 +174,26 @@ const Popup = () => {
     });
   };
 
-  const handleSubtitleChange = (
-    subtitleUrl: string,
-    selectedOption: string
-  ) => {
-    setSelectedSubtitleOption(selectedOption);
-
+  const handleSubtitleChange = (subtitleUrl: string) => {
     if (!subtitleUrl) {
       console.error("No subtitle selected - selectedSubtitle is empty or null");
       return;
     }
 
-    // Save selectionIndex
+    setSelectedSubtitleOption(subtitleUrl);
+
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       try {
-        chrome.storage.local.set({ selectedSubtitleOption: selectedOption });
+        chrome.storage.local.set({
+          selectedSubtitleOption: subtitleUrl,
+          selectedSubtitleUrl: subtitleUrl,
+        });
       } catch (error) {
         console.error("Error saving selected subtitle:", error);
       }
 
-      // Update status to show loading
-      setVideoStatus({ text: "Updating subtitles..." });
+      setVideoStatus({ text: "Updating subtitles...", type: "info" });
 
-      // Send message to content script to update subtitle
       chrome.tabs.sendMessage(
         tabs[0]?.id || 0,
         {
@@ -173,10 +204,11 @@ const Popup = () => {
           if (chrome.runtime.lastError) {
             console.error(
               "Error updating subtitle track:",
-              chrome.runtime.lastError
+              chrome.runtime.lastError,
             );
             setVideoStatus({
               text: "Error updating subtitles",
+              type: "error",
             });
             return;
           }
@@ -184,25 +216,20 @@ const Popup = () => {
           if (response && response.success) {
             setVideoStatus({
               text: "Subtitles updated successfully",
+              type: "success",
             });
-            // Close popup after showing success message
-            setTimeout(() => {
-              window.close();
-            }, 1500); // Close after 1.5 seconds of showing success message
           } else {
             setVideoStatus({
               text: "Failed to update subtitles",
+              type: "error",
             });
             console.error("Subtitle update failed:", response?.error);
-            // Close popup even on error after showing error message
-            setTimeout(() => {
-              window.close();
-            }, 2000); // Close after 2 seconds of showing error message
           }
-        }
+        },
       );
     });
   };
+
   const handleFontScaleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const fontScale = parseFloat(e.target.value);
     setFontScale(fontScale);
@@ -213,86 +240,133 @@ const Popup = () => {
       });
     });
   };
-  const handleAILearning = () => {
-    console.log("AI Learning");
-    chrome.runtime.sendMessage({
-      action: "aiLearning",
-    });
-  };
+
   const handleLanguageChange = (langCode: string) => {
-    setSelectedLanguage(langCode);
-    chrome.storage.local.set({ targetLanguage: langCode });
-    setRecentTargetLanguages(
-      [...recentTargetLanguages, langCode].reverse().slice(0, 3)
-    );
+    const nextRecentTargetLanguages = [
+      langCode,
+      ...recentTargetLanguages.filter((code) => code !== langCode),
+    ].slice(0, 3);
+
+    setTargetLanguage(langCode);
+    setRecentTargetLanguages(nextRecentTargetLanguages);
+    chrome.storage.local.set({
+      targetLanguage: langCode,
+      recentTargetLanguages: nextRecentTargetLanguages,
+    });
     setIsLanguageLoading(true);
 
-    // Show loading status
     setVideoStatus({
       text: "Loading language model...",
+      type: "info",
     });
 
-    // Send direct message to content script for immediate loading indicator
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       if (tabs[0]?.id && tabs[0].url?.includes("svtplay.se")) {
         chrome.tabs
           .sendMessage(tabs[0].id, {
-            action: "languageChanging",
-            newLanguage: langCode,
+            action: "changeTargetLanguage",
+            targetLanguage: langCode,
           })
           .catch((error) => {
             console.log(
               "Could not send language changing message to content script:",
-              error
+              error,
             );
           });
       }
     });
-
-    // Save to storage (keep global for new tabs, but also save per-tab)
-    chrome.storage.local.set({ targetLanguage: langCode });
-    chrome.storage.local.set({ recentTargetLanguages: recentTargetLanguages });
-
-    // Send message to background script to update language
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       if (tabs[0]?.id) {
         chrome.runtime.sendMessage({
           action: "changeTargetLanguage",
-          newLanguage: langCode,
+          targetLanguage: langCode,
         });
       }
     });
 
-    // Set a timeout to reset loading state and close popup
     setTimeout(() => {
       setIsLanguageLoading(false);
       setVideoStatus({
         text: "Language changed successfully",
+        type: "success",
       });
-      // Close popup after showing success message
-      setTimeout(() => {
-        window.close();
-      }, 1000); // Close after 1 second of showing success message
-    }, 2000); // 2 second timeout
+    }, 2000);
   };
 
+  const getStatusStyles = (type?: string) => {
+    switch (type) {
+      case "success":
+        return "bg-emerald-50 text-emerald-800 border-emerald-200";
+      case "error":
+        return "bg-rose-50 text-rose-800 border-rose-200";
+      case "info":
+      default:
+        return "bg-sky-50 text-sky-800 border-sky-200";
+    }
+  };
+
+  const selectedSubtitleValue =
+    subtitleOptions.find((option) => option.url === selectedSubtitleOption)
+      ?.url ??
+    subtitleOptions.find((option) =>
+      option.url.includes(selectedSubtitleOption),
+    )?.url ??
+    subtitleOptions[0]?.url ??
+    "";
+
   return (
-    <div className="overflow-hidden bg-white rounded-lg w-[280px] min-h-[280px] font-sans shadow-[0_4px_16px_rgba(0,0,0,0.1)]">
-      <div className="p-3.5">
+    <div className="relative flex w-[320px] min-h-[360px] flex-col overflow-hidden bg-stone-50 text-slate-900 font-sans">
+      {/* Changelog Overlay */}
+      {showChangelog && (
+        <Changelog
+          previousVersion={previousVersion}
+          onClose={handleCloseChangelog}
+        />
+      )}
+      {showSupport && <Support onClose={() => setShowSupport(false)} />}
+
+      {/* Header */}
+      <div className="px-4 py-4 border-b border-stone-200 bg-white">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <h1 className="text-sm font-semibold leading-tight">
+              Subtitle Translate
+            </h1>
+          </div>
+          <button
+            onClick={handleOpenChangelog}
+            className="rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition-colors hover:bg-stone-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300"
+          >
+            What's new
+          </button>
+        </div>
+      </div>
+
+      <div className="flex-1 p-4 flex flex-col gap-4">
         {/* Status Message */}
         {videoStatus.text && (
-          <div className="mb-3 text-xs font-medium px-3 py-1 rounded">
+          <div
+            className={`text-xs font-medium px-3 py-2 rounded-md border ${getStatusStyles(videoStatus.type)}`}
+          >
             {videoStatus.text}
           </div>
         )}
 
-        <div className="flex flex-col gap-2 pb-8">
-          {/* Main toggle */}
-          <div className="bg-gray-50 border border-gray-200 rounded-md p-2.5">
-            <div className="flex items-center justify-between gap-2.5">
-              <div className="flex flex-col gap-1">
-                <span className="text-gray-800 text-sm font-semibold">
-                  Enable Subtitles
+        {/* Main Controls Section */}
+        <section className="flex flex-col gap-3">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Playback
+          </span>
+
+          {/* Enable Subtitles Toggle */}
+          <div className="py-1">
+            <div className="flex items-center justify-between">
+              <div className="flex flex-col">
+                <span className="text-sm font-medium text-slate-900">
+                  Translated subtitles
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  Show subtitles over the video
                 </span>
               </div>
               <label className="relative inline-block w-11 h-6">
@@ -306,41 +380,22 @@ const Popup = () => {
               </label>
             </div>
           </div>
-          {/* TODO: Add AI learning section */}
-          {/* AI learning section */}
-          {/* <div className="bg-gray-50 border border-gray-200 rounded-md p-2.5">
-            <div className="flex items-center justify-between gap-2.5">
-              <Button
-                variant="outline"
-                className="flex-1"
-                onClick={handleAILearning}
-              >
-                AI Learning
-              </Button>
-            </div>
-          </div> */}
 
-          {/* Subtitle track selector */}
+          {/* Subtitle Track Selector */}
           {showSubtitleSelect && (
-            <div className="bg-gray-50 border border-gray-200 rounded-md p-2.5">
+            <div className="border-t border-stone-200 pt-3">
               <div className="flex flex-col gap-2">
                 <label
                   htmlFor="subtitleSelect"
-                  className="text-gray-800 text-xs font-semibold"
+                  className="text-xs font-medium text-slate-600"
                 >
-                  Select subtitle track
+                  Subtitle Track
                 </label>
                 <select
                   id="subtitleSelect"
-                  className="text-gray-800 cursor-pointer bg-white border border-gray-200 rounded-md w-full px-3 py-2 text-xs transition-all hover:bg-blue-50 hover:border-blue-500 focus:outline-none focus:border-blue-500 focus:shadow-[0_0_0_3px_rgba(33,150,243,0.1)]"
-                  value={
-                    subtitleOptions.filter((option) =>
-                      option.url.includes(selectedSubtitleOption)
-                    )[0]?.url
-                  }
-                  onChange={(e) =>
-                    handleSubtitleChange(e.target.value, e.target.value)
-                  }
+                  className="w-full cursor-pointer rounded-md border border-stone-300 bg-white px-3 py-2 text-xs text-slate-900 transition-colors hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300"
+                  value={selectedSubtitleValue}
+                  onChange={(e) => handleSubtitleChange(e.target.value)}
                 >
                   {subtitleOptions.length > 0 ? (
                     subtitleOptions.map((option) => (
@@ -355,26 +410,37 @@ const Popup = () => {
               </div>
             </div>
           )}
+        </section>
 
-          {/* Language selector and font size */}
-          {subtitlesEnabled && (
-            <>
-              <div className="bg-gray-50 border border-gray-200 rounded-md p-2.5">
-                <LanguageSelector
-                  selectedLanguage={selectedLanguage}
-                  handleLanguageChange={handleLanguageChange}
-                  isLanguageLoading={isLanguageLoading}
-                  recentTargetLanguages={recentTargetLanguages}
-                />
-              </div>
-              <div className="bg-gray-50 border border-gray-200 rounded-md p-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="fontSize"
-                    className="text-gray-800 text-xs font-semibold"
-                  >
-                    Font Size
-                  </label>
+        {/* Translation Settings Section */}
+        {subtitlesEnabled && (
+          <section className="flex flex-col gap-3 border-t border-stone-200 pt-4">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Translation
+              </span>
+              <span className="truncate text-[11px] text-slate-500">
+                to {getLanguageName(targetLanguage)}
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-4">
+              <LanguageSelector
+                selectedLanguage={targetLanguage}
+                handleLanguageChange={handleLanguageChange}
+                isLanguageLoading={isLanguageLoading}
+                recentTargetLanguages={recentTargetLanguages}
+              />
+
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="fontSize"
+                  className="text-xs font-medium text-slate-600"
+                >
+                  Font Size
+                </label>
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-400 text-[10px]">A</span>
                   <input
                     type="range"
                     id="fontSize"
@@ -383,25 +449,26 @@ const Popup = () => {
                     max={3}
                     step={0.1}
                     onChange={(e) => handleFontScaleChange(e)}
-                    className="flex-1 max-w-[140px]"
+                    className="w-[112px] accent-slate-900"
                   />
+                  <span className="text-slate-700 text-xs font-medium">A</span>
                 </div>
               </div>
-            </>
-          )}
-        </div>
+            </div>
+          </section>
+        )}
+      </div>
 
-        {/* Support developer button */}
-        <div className="flex justify-end w-full absolute bottom-2 right-2">
-          <a
-            href="https://buymeacoffee.com/chengdai"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-xs border-2 border-blue-300 rounded-md px-2 py-1 hover:bg-blue-500 hover:text-white transition-all duration-300"
-          >
-            Support ♥️
-          </a>
-        </div>
+      {/* Footer */}
+      <div className="px-4 py-3 bg-white border-t border-stone-200 flex items-center justify-between">
+        <span className="text-slate-400 text-[10px]">v{EXTENSION_VERSION}</span>
+        <button
+          type="button"
+          onClick={() => setShowSupport(true)}
+          className="text-[10px] text-slate-500 hover:text-slate-900 font-medium transition-colors"
+        >
+          Support developer
+        </button>
       </div>
     </div>
   );

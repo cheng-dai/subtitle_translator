@@ -4,7 +4,7 @@ interface Language {
   flag: string;
 }
 
-const LANGUAGES: Language[] = [
+export const LANGUAGES: Language[] = [
   { code: "ar", name: "Arabic", flag: "🇸🇦" },
   { code: "bn", name: "Bengali", flag: "🇧🇩" },
   { code: "bg", name: "Bulgarian", flag: "🇧🇬" },
@@ -43,6 +43,10 @@ const LANGUAGES: Language[] = [
   { code: "uk", name: "Ukrainian", flag: "🇺🇦" },
   { code: "vi", name: "Vietnamese", flag: "🇻🇳" },
 ];
+
+export const getLanguageName = (code: string) =>
+  LANGUAGES.find((language) => language.code === code)?.name ?? code;
+
 const LanguageSelector = ({
   selectedLanguage,
   recentTargetLanguages,
@@ -58,14 +62,14 @@ const LanguageSelector = ({
     <div className="flex flex-col gap-2">
       <label
         htmlFor="languageSelect"
-        className="text-gray-800 text-xs font-semibold"
+        className="text-xs font-medium text-slate-600"
       >
-        Translation Language
+        Translate to
       </label>
       <div className="relative">
         <select
           id="languageSelect"
-          className="text-gray-800 cursor-pointer appearance-none bg-white bg-[url('data:image/svg+xml;charset=UTF-8,%3csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2024%2024%27%20fill=%27none%27%20stroke=%27currentColor%27%20stroke-width=%272%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27%3e%3cpolyline%20points=%276,9%2012,15%2018,9%27%3e%3c/polyline%3e%3c/svg%3e')] bg-position-[right_10px_center] bg-size-[14px] bg-no-repeat border border-gray-200 rounded-md w-full py-2 pl-3 pr-8 text-xs transition-all hover:bg-blue-50 hover:border-blue-500 focus:outline-none focus:border-blue-500 focus:shadow-[0_0_0_3px_rgba(33,150,243,0.1)] disabled:opacity-60 disabled:cursor-not-allowed disabled:bg-gray-100"
+          className="w-full cursor-pointer appearance-none rounded-md border border-stone-300 bg-white bg-[url('data:image/svg+xml;charset=UTF-8,%3csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2024%2024%27%20fill=%27none%27%20stroke=%27%23334155%27%20stroke-width=%272%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27%3e%3cpolyline%20points=%276,9%2012,15%2018,9%27%3e%3c/polyline%3e%3c/svg%3e')] bg-position-[right_10px_center] bg-size-[14px] bg-no-repeat py-2 pl-3 pr-8 text-xs text-slate-900 transition-colors hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 disabled:cursor-not-allowed disabled:bg-stone-100 disabled:text-slate-500"
           value={selectedLanguage}
           onChange={(e) => handleLanguageChange(e.target.value)}
           disabled={isLanguageLoading}
@@ -93,7 +97,7 @@ const LanguageSelector = ({
         </select>
         {isLanguageLoading && (
           <div className="absolute top-1/2 right-3 -translate-y-1/2">
-            <div className="w-4 h-4 border-2 border-gray-200 border-t-blue-500 rounded-full animate-spin"></div>
+            <div className="w-4 h-4 border-2 border-stone-200 border-t-slate-700 rounded-full animate-spin"></div>
           </div>
         )}
       </div>

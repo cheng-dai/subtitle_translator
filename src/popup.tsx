@@ -1,10 +1,8 @@
 import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import LanguageSelector, {
-  getLanguageName,
-} from "@/components/LanguageSelector";
+import { BarChart3, Settings } from "lucide-react";
+import LanguageSelector from "@/components/LanguageSelector";
 import Changelog from "@/components/Changelog";
-import Support from "@/components/Support";
 import "./popup.css";
 
 interface SubtitleOption {
@@ -17,7 +15,19 @@ interface VideoStatus {
   type?: "success" | "error" | "info";
 }
 
-const EXTENSION_VERSION = chrome.runtime.getManifest().version;
+interface LicenseStatus {
+  hasAccess: boolean;
+  licensed: boolean;
+  trialActive: boolean;
+  trialEndsAt: number;
+  validationError?: string | null;
+}
+
+interface Offer {
+  amount: number;
+  currency: string;
+  displayPrice: string;
+}
 
 const Popup = () => {
   const [recentTargetLanguages, setRecentTargetLanguages] = useState<string[]>(
@@ -35,12 +45,29 @@ const Popup = () => {
   const [showSubtitleSelect, setShowSubtitleSelect] = useState(false);
   const [fontScale, setFontScale] = useState(1);
   const [showChangelog, setShowChangelog] = useState(false);
-  const [showSupport, setShowSupport] = useState(false);
   const [previousVersion, setPreviousVersion] = useState<string | undefined>();
+  const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
+  const [licenseKey, setLicenseKey] = useState("");
+  const [licenseBusy, setLicenseBusy] = useState(false);
+  const [licenseError, setLicenseError] = useState("");
+  const [showLicenseEntry, setShowLicenseEntry] = useState(false);
+  const [offer, setOffer] = useState<Offer | null>(null);
 
   // Load saved state on component mount
   useEffect(() => {
     (async () => {
+      const status = (await chrome.runtime.sendMessage({
+        action: "getLicenseStatus",
+      })) as LicenseStatus;
+      setLicenseStatus(status);
+
+      // Licensed customers don't need to wait for a network price lookup.
+      if (!status.licensed) {
+        void (chrome.runtime.sendMessage({ action: "getOffer" }) as Promise<Offer>)
+          .then(setOffer)
+          .catch(() => setOffer(null));
+      }
+
       const savedSettings = await chrome.storage.local.get([
         "subtitlesEnabled",
         "recentTargetLanguages",
@@ -51,7 +78,10 @@ const Popup = () => {
         "previousVersion",
         "fontScale",
       ]);
-      const enabled = savedSettings.subtitlesEnabled ?? false;
+      const enabled = status.hasAccess
+        ? (savedSettings.subtitlesEnabled ?? false)
+        : false;
+      if (!status.hasAccess) await chrome.storage.local.set({ subtitlesEnabled: false });
       setSubtitlesEnabled(enabled as boolean);
       setRecentTargetLanguages(
         (savedSettings.recentTargetLanguages as string[]) ?? [],
@@ -64,7 +94,11 @@ const Popup = () => {
       setFontScale((savedSettings.fontScale as number) ?? 1);
 
       // Check if we should show changelog
-      if (savedSettings.showChangelog) {
+      if (
+        savedSettings.showChangelog &&
+        savedSettings.previousVersion &&
+        savedSettings.previousVersion !== chrome.runtime.getManifest().version
+      ) {
         setShowChangelog(true);
         setPreviousVersion(savedSettings.previousVersion as string | undefined);
       }
@@ -75,6 +109,38 @@ const Popup = () => {
     })();
   }, []);
 
+  const startCheckout = async () => {
+    setLicenseBusy(true);
+    setLicenseError("");
+    try {
+      const result = await chrome.runtime.sendMessage({ action: "createCheckout" });
+      if (!result?.url) throw new Error(result?.error || "Unable to start checkout");
+      await chrome.tabs.create({ url: result.url });
+    } catch (error) {
+      setLicenseError(error instanceof Error ? error.message : "Unable to start checkout");
+    } finally {
+      setLicenseBusy(false);
+    }
+  };
+
+  const activateEnteredLicense = async () => {
+    setLicenseBusy(true);
+    setLicenseError("");
+    try {
+      const status = (await chrome.runtime.sendMessage({
+        action: "activateLicense",
+        licenseKey,
+      })) as LicenseStatus;
+      if (!status.licensed) throw new Error("That license key is not valid");
+      setLicenseStatus(status);
+      setLicenseKey("");
+    } catch (error) {
+      setLicenseError(error instanceof Error ? error.message : "Unable to activate license");
+    } finally {
+      setLicenseBusy(false);
+    }
+  };
+
   const handleCloseChangelog = async () => {
     setShowChangelog(false);
     // Mark changelog as seen
@@ -83,8 +149,9 @@ const Popup = () => {
     await chrome.action.setBadgeText({ text: "" });
   };
 
-  const handleOpenChangelog = () => {
-    setShowChangelog(true);
+  const openPage = async (page: "dashboard.html" | "settings.html") => {
+    await chrome.tabs.create({ url: chrome.runtime.getURL(page) });
+    window.close();
   };
 
   const checkVideoAndLoadOptions = () => {
@@ -139,7 +206,7 @@ const Popup = () => {
           response.subtitleOptions.length > 0
         ) {
           setSubtitleOptions(response.subtitleOptions);
-          setShowSubtitleSelect(true);
+          setShowSubtitleSelect(response.subtitleOptions.length > 1);
         } else if (!response) {
           setVideoStatus({
             text: "Extension background did not respond",
@@ -151,6 +218,8 @@ const Popup = () => {
             text:
               response.error === "Translator not available"
                 ? "Translation service not available"
+                : response.licenseRequired
+                  ? "License required"
                 : "Error loading subtitles",
             type: "error",
           });
@@ -330,7 +399,7 @@ const Popup = () => {
     "";
 
   return (
-    <div className="relative flex w-[320px] min-h-[360px] flex-col overflow-hidden bg-stone-50 text-slate-900 font-sans">
+    <div className={`relative flex w-[320px] flex-col overflow-hidden rounded-2xl bg-stone-50 text-slate-900 font-sans ${showChangelog ? "min-h-[360px]" : ""}`}>
       {/* Changelog Overlay */}
       {showChangelog && (
         <Changelog
@@ -338,7 +407,6 @@ const Popup = () => {
           onClose={handleCloseChangelog}
         />
       )}
-      {showSupport && <Support onClose={() => setShowSupport(false)} />}
 
       {/* Header */}
       <div className="px-4 py-4 border-b border-stone-200 bg-white">
@@ -348,16 +416,64 @@ const Popup = () => {
               Lingon
             </h1>
           </div>
+          <nav aria-label="Lingon pages" className="flex items-center gap-1">
           <button
-            onClick={handleOpenChangelog}
-            className="rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition-colors hover:bg-stone-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300"
+            type="button"
+            onClick={() => void openPage("dashboard.html")}
+            aria-label="Statistics"
+            title="Statistics"
+            className="rounded-md p-2 text-slate-500 transition-colors hover:bg-stone-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
           >
-            What's new
+            <BarChart3 size={18} aria-hidden="true" />
           </button>
+          <button
+            type="button"
+            onClick={() => void openPage("settings.html")}
+            aria-label="Settings"
+            title="Settings"
+            className="rounded-md p-2 text-slate-500 transition-colors hover:bg-stone-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+          >
+            <Settings size={18} aria-hidden="true" />
+          </button>
+          </nav>
         </div>
       </div>
 
       <div className="flex-1 p-4 flex flex-col gap-4">
+        {licenseStatus?.trialActive && (
+          <div className="flex flex-col gap-2 rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-xs text-orange-900">
+            <div className="flex items-center justify-between gap-2">
+              <span>3-day free trial: {Math.max(1, Math.ceil((licenseStatus.trialEndsAt - Date.now()) / 86400000))} days left</span>
+              <button type="button" onClick={startCheckout} disabled={licenseBusy || !offer} className="font-semibold underline disabled:opacity-50">Buy for {offer?.displayPrice ?? "…"}</button>
+            </div>
+            <button type="button" onClick={() => setShowLicenseEntry((shown) => !shown)} className="self-start text-[11px] font-medium text-orange-800 underline">Already purchased?</button>
+            {showLicenseEntry && (
+              <div className="flex gap-2">
+                <input value={licenseKey} onChange={(event) => setLicenseKey(event.target.value)} placeholder="LINGON-XXXX-…" className="min-w-0 flex-1 rounded-md border border-orange-200 bg-white px-2 py-2 text-xs text-slate-900" />
+                <button type="button" disabled={licenseBusy || !licenseKey.trim()} onClick={activateEnteredLicense} className="rounded-md bg-orange-600 px-3 text-xs font-semibold text-white disabled:opacity-50">Activate</button>
+              </div>
+            )}
+            {licenseError && <p className="text-xs text-rose-700">{licenseError}</p>}
+          </div>
+        )}
+
+        {licenseStatus && !licenseStatus.hasAccess && (
+          <section className="flex flex-col gap-3 rounded-xl border border-orange-200 bg-white p-4 text-center">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">Your free trial has ended</h2>
+              <p className="mt-1 text-xs leading-5 text-slate-500">Unlock Lingon permanently for {offer?.displayPrice ?? "the displayed price"}. No subscription or account.</p>
+            </div>
+            <button type="button" disabled={licenseBusy || !offer} onClick={startCheckout} className="rounded-lg bg-orange-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50">
+              {licenseBusy ? "Opening…" : `Unlock for ${offer?.displayPrice ?? "…"}`}
+            </button>
+            <div className="flex gap-2">
+              <input value={licenseKey} onChange={(event) => setLicenseKey(event.target.value)} placeholder="LINGON-XXXX-…" className="min-w-0 flex-1 rounded-md border border-stone-300 px-2 py-2 text-xs" />
+              <button type="button" disabled={licenseBusy || !licenseKey.trim()} onClick={activateEnteredLicense} className="rounded-md border border-stone-300 px-3 text-xs font-medium disabled:opacity-50">Activate</button>
+            </div>
+            {licenseError && <p className="text-xs text-rose-700">{licenseError}</p>}
+          </section>
+        )}
+
         {/* Status Message */}
         {videoStatus.text && (
           <div
@@ -368,24 +484,16 @@ const Popup = () => {
         )}
 
         {/* Main Controls Section */}
-        <section className="flex flex-col gap-3">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Playback
-          </span>
-
+        {licenseStatus?.hasAccess && <section className="flex flex-col gap-3">
           {/* Enable Subtitles Toggle */}
           <div className="py-1">
             <div className="flex items-center justify-between">
-              <div className="flex flex-col">
-                <span className="text-sm font-medium text-slate-900">
-                  Translated subtitles
-                </span>
-                <span className="text-[11px] text-slate-500">
-                  Show subtitles over the video
-                </span>
-              </div>
+                <label htmlFor="subtitlesEnabled" className="text-sm font-medium text-slate-900">
+                  Bilingual subtitles
+                </label>
               <label className="relative inline-block w-11 h-6">
                 <input
+                  id="subtitlesEnabled"
                   type="checkbox"
                   checked={subtitlesEnabled}
                   onChange={(e) => handleSubtitleToggle(e.target.checked)}
@@ -397,14 +505,14 @@ const Popup = () => {
           </div>
 
           {/* Subtitle Track Selector */}
-          {showSubtitleSelect && (
+          {showSubtitleSelect && subtitleOptions.length > 1 && (
             <div className="border-t border-stone-200 pt-3">
               <div className="flex flex-col gap-2">
                 <label
                   htmlFor="subtitleSelect"
                   className="text-xs font-medium text-slate-600"
                 >
-                  Subtitle Track
+                  Track
                 </label>
                 <select
                   id="subtitleSelect"
@@ -425,20 +533,11 @@ const Popup = () => {
               </div>
             </div>
           )}
-        </section>
+        </section>}
 
         {/* Translation Settings Section */}
-        {subtitlesEnabled && (
+        {licenseStatus?.hasAccess && subtitlesEnabled && (
           <section className="flex flex-col gap-3 border-t border-stone-200 pt-4">
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Translation
-              </span>
-              <span className="truncate text-[11px] text-slate-500">
-                to {getLanguageName(targetLanguage)}
-              </span>
-            </div>
-
             <div className="flex flex-col gap-4">
               <LanguageSelector
                 selectedLanguage={targetLanguage}
@@ -452,10 +551,9 @@ const Popup = () => {
                   htmlFor="fontSize"
                   className="text-xs font-medium text-slate-600"
                 >
-                  Font Size
+                  Text size
                 </label>
                 <div className="flex items-center gap-2">
-                  <span className="text-slate-400 text-[10px]">A</span>
                   <input
                     type="range"
                     id="fontSize"
@@ -464,9 +562,8 @@ const Popup = () => {
                     max={3}
                     step={0.1}
                     onChange={(e) => handleFontScaleChange(e)}
-                    className="w-[112px] accent-slate-900"
+                    className="w-[164px] accent-slate-900"
                   />
-                  <span className="text-slate-700 text-xs font-medium">A</span>
                 </div>
               </div>
             </div>
@@ -474,17 +571,6 @@ const Popup = () => {
         )}
       </div>
 
-      {/* Footer */}
-      <div className="px-4 py-3 bg-white border-t border-stone-200 flex items-center justify-between">
-        <span className="text-slate-400 text-[10px]">v{EXTENSION_VERSION}</span>
-        <button
-          type="button"
-          onClick={() => setShowSupport(true)}
-          className="text-[10px] text-slate-500 hover:text-slate-900 font-medium transition-colors"
-        >
-          Support developer
-        </button>
-      </div>
     </div>
   );
 };

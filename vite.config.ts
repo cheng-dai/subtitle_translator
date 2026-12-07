@@ -14,10 +14,15 @@ export default defineConfig({
 
         // Copy HTML files
         copyFileSync("src/popup.html", "dist/popup.html");
+        copyFileSync("src/dashboard.html", "dist/dashboard.html");
+        copyFileSync("src/settings.html", "dist/settings.html");
 
         // Copy non-built JS files
         copyFileSync("src/background.js", "dist/background.js");
+        copyFileSync("src/analytics-store.js", "dist/analytics-store.js");
         copyFileSync("src/content.js", "dist/content.js");
+        copyFileSync("src/subtitle-explanations.js", "dist/subtitle-explanations.js");
+        copyFileSync("src/watch-tracker.js", "dist/watch-tracker.js");
 
         // Copy CSS files
         copyFileSync("src/content.css", "dist/content.css");
@@ -36,10 +41,13 @@ export default defineConfig({
     rollupOptions: {
       input: {
         popup: resolve(__dirname, "src/popup.tsx"),
+        dashboard: resolve(__dirname, "src/dashboard.tsx"),
+        settings: resolve(__dirname, "src/settings.tsx"),
       },
       output: {
         entryFileNames: "[name].js",
-        chunkFileNames: "[name].js",
+        // Keep bundled shared chunks distinct from the raw service-worker modules.
+        chunkFileNames: "chunk-[name].js",
         assetFileNames: "[name].[ext]",
       },
     },

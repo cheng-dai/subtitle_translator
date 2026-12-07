@@ -1,6 +1,14 @@
 /* Import global styles */
 @import "./styles.css";
 
+html,
+body,
+#popup {
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
 /* Loading spinner animation (keep this since it's a custom animation) */
 @keyframes spin {
   0% {

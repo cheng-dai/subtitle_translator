@@ -12,6 +12,71 @@ A Chrome extension that automatically detects videos on SVT Play and provides En
 - **SPA Navigation Support**: Handles single-page application navigation to detect videos on page changes
 - **User-friendly Interface**: Simple popup interface to enable/disable subtitles and select subtitle tracks
 - **Position Memory**: Remembers subtitle position preferences
+- **Private Learning Activity**: Tracks watch time, translation practice, streaks,
+  and recent videos in a local dashboard
+
+## Learning Activity Dashboard
+
+Lingon displays Swedish above the selected translation by default. In Settings,
+choose **Subtitle layout → Side by side** to place Swedish on the left and the
+translation on the right, aligned at the top. Narrow players or large text
+automatically fall back to stacked without changing the saved preference.
+Layout changes apply immediately to open videos. Both layouts use one horizontally
+centered subtitle block. Select text in either language to copy words or phrases.
+Drag the empty area around the text up or down to adjust its height, or double-click
+that area to reset it to the bottom. Turn off the built-in subtitles in the SVT Play or UR Play
+player to prevent duplicates, then enable **Bilingual subtitles** in Lingon.
+Settings includes a **How to use Lingon** entry with these instructions. Both lines resize together;
+Swedish remains visible while translation loads or if translation fails.
+**Replay** and **Replay 0.75x** stay visible in the bottom-right corner while a subtitle is active.
+Tap or click either button to replay the sentence.
+Replay 0.75x replays at 0.75× and restores the player's
+previous speed when the sentence ends or playback is interrupted.
+Use **‹ Previous** and **Next ›** in the bottom-left corner to jump between subtitle lines
+and resume playback. Track boundaries are disabled; navigation does not increase replay counts.
+
+**Explain** opens an AI explanation of the current Swedish sentence. Select a word or phrase
+in either language, then choose **Explain selection** for a focused explanation in context.
+Selecting text pauses playback; requesting an explanation also pauses it. Resume using the
+player when ready. Both actions use a compact panel with meaning, vocabulary/grammar, and
+an example in the chosen translation language. Only an explicit Explain click sends subtitle
+text to the server and OpenAI. Explanations are cached in memory for repeated requests.
+
+The free trial is **3 days from the original installation date**, including existing trials.
+AI explanations are trial-only for now, capped at 20 new requests per installation per UTC
+day. Lifetime subtitle licenses keep their existing subtitle access but do not extend AI
+access; a separate AI subscription will be added later.
+
+### AI explanation backend
+
+The `explain-subtitle` Supabase Edge Function uses `gpt-4.1-mini` through the Responses API.
+Set the server secret `OPENAI_API_KEY`; optionally set `OPENAI_EXPLANATION_MODEL` to change
+the model. Never expose the key through a `VITE_` variable or package it with the extension.
+The local root `.env` is ignored by Git and is not uploaded automatically.
+
+Deploy migration `20260930000000_ai_explanation_trials.sql` before the function. It records
+the earliest trial start for an installation and atomically enforces both the 20-request daily
+allowance and a shared 1,000-request daily cap. Only the service role can call the allowance
+function. Failed provider attempts consume an allowance to bound retries and cost. The
+function intentionally disables JWT verification because the current extension uses anonymous
+installation identities rather than Supabase Auth.
+
+These anonymous trials can be reset by creating a new installation identity. The shared cap
+bounds spending but does not prevent one actor from exhausting the allowance. Account-based
+entitlements are needed for the upcoming subscription. Neither trial tables nor quota tables
+store subtitle text; OpenAI requests set `store: false`.
+
+Open the extension popup and select the **chart icon** for Statistics or the
+**gear icon** for Settings. Statistics focuses on listening time, practice streaks,
+and sentence replays. Both replay buttons contribute to one count after playback
+successfully starts. View daily counts in the 14-day chart and per-programme counts
+in recent practice. Replay counts start with this update; earlier replays are unavailable.
+Tracking can be paused in Settings, and replay totals are included in export and clear history.
+Viewing history is stored only in Chrome on the current device.
+Settings includes controls to pause tracking, export the data as JSON, or clear it.
+
+Watch time is based on actual playback time, excluding pauses, buffering, and
+seeking. Lingon never stores subtitle text as part of activity tracking.
 
 ## How It Works
 

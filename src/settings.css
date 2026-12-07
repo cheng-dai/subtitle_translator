@@ -1,0 +1,10 @@
+@import "./styles.css";
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-width: 320px;
+  background: radial-gradient(circle at 10% 0%, rgba(251, 146, 60, 0.13), transparent 30rem), #fafaf9;
+}
+
+summary::-webkit-details-marker { display: none; }

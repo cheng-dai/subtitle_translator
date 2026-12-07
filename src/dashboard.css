@@ -1,0 +1,21 @@
+@import "./styles.css";
+
+html,
+body,
+#dashboard {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-width: 720px;
+  background:
+    radial-gradient(circle at 10% 0%, rgba(251, 146, 60, 0.13), transparent 30rem),
+    #fafaf9;
+}
+
+button,
+a,
+input {
+  -webkit-tap-highlight-color: transparent;
+}

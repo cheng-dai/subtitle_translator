@@ -1,0 +1,1 @@
+-- Intentionally empty. Licenses are created only by verified Stripe webhooks.

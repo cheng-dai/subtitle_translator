@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lingon",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Swedish subtitles with your language underneath on SVT Play, UR Play and YouTube, translated right on your computer.",
   "permissions": ["storage", "activeTab", "scripting"],
   "host_permissions": [
@@ -16,6 +16,7 @@
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     }
@@ -38,7 +39,7 @@
   },
   "icons": {
     "16": "icons/icon16.png",
-
+    "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },

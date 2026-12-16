@@ -9,6 +9,29 @@ means Claude suggested it and the product owner agreed or did not object.
 
 ---
 
+## 2026-12-16: A sage icon, drawn from the product owner's sketch
+
+The blue gradient icon with a sparkle and 文 is replaced (2.0.2) by 文 resting
+on a long line with a short line to its left: text on a subtitle line. It is
+drawn in sage (#6f8f72, the lingonberry leaf) on a transparent background.
+
+- A transparent icon has to show on light and dark Chrome themes, and Chrome
+  can't switch an extension's icon by theme. Black lines vanish on dark
+  toolbars and white ones on light, so the colour sits in the middle: sage
+  clears 3:1 on white (3.6), light toolbars (3.2), dark toolbars (3.4) and the
+  dark extensions page (4.5). The product owner chose it over bright and dusty
+  lingonberry reds as the quieter option; grey was ruled out because Chrome
+  shows inactive extensions in grey.
+- The 128 px icon follows Chrome's guideline (96 px of artwork, 16 px
+  transparent padding).
+- 16 and 32 px are a separate drawing on the 16-pixel grid. 32 px is new: on
+  high-density screens Chrome had been enlarging the 16 px icon.
+- Source and generator: `icons/source/make-icons.py` (needs rsvg-convert).
+
+**Decided by:** the product owner (subtitle lines and 文, the layout in their
+sketch, no tile, sage); Claude (drawing, sizes, 文 15% larger than the sketch,
+the contrast check).
+
 ## 2026-12-16: A small tree in the popup for the holidays
 
 From 1 December to Tjugondag Knut (13 January) a small drawn tree sits after

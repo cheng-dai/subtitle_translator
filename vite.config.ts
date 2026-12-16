@@ -35,6 +35,7 @@ export default defineConfig({
         // Copy icons
         mkdirSync("dist/icons", { recursive: true });
         copyFileSync("icons/icon16.png", "dist/icons/icon16.png");
+        copyFileSync("icons/icon32.png", "dist/icons/icon32.png");
         copyFileSync("icons/icon48.png", "dist/icons/icon48.png");
         copyFileSync("icons/icon128.png", "dist/icons/icon128.png");
       },

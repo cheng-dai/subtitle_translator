@@ -34,3 +34,49 @@ body,
   background: #171717;
   color: #fff;
 }
+
+/* Holiday snow (HolidaySnow.tsx). Each flake rides a column as tall as the
+   popup that starts just above it, so translateY(100%) carries the flake from
+   the top edge to the bottom whatever the popup's height. */
+.holiday-snow-fall {
+  position: absolute;
+  top: -100%;
+  height: 100%;
+  width: 8px;
+  animation-name: holiday-snow-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+.holiday-snow-flake {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  border-radius: 9999px;
+  background: #cbd5e1;
+}
+
+@keyframes holiday-snow-fall {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  25% {
+    transform: translate3d(var(--sway), 25%, 0);
+  }
+  50% {
+    transform: translate3d(0, 50%, 0);
+  }
+  75% {
+    transform: translate3d(calc(var(--sway) * -1), 75%, 0);
+  }
+  100% {
+    transform: translate3d(0, calc(100% + 8px), 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .holiday-snow {
+    display: none;
+  }
+}

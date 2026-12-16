@@ -16,9 +16,12 @@ From 1 December to Tjugondag Knut (13 January) a small drawn tree sits after
 (hidden from screen readers) and checks the date itself, because a shipped
 version can't be changed without another release; it comes back each
 December. Drawn rather than the 🎄 emoji, which looks different on every
-system.
+system. A light snowfall (16 pale grey-blue flakes, 9–16 s each) drifts
+behind the popup's content over the same dates; it never covers controls or
+text, is hidden from screen readers and is off for reduced motion.
 
-**Decided by:** the product owner (the tree); Claude (dates, drawing).
+**Decided by:** the product owner (the tree, its size, the snow); Claude
+(dates, drawing, how light the snow is).
 
 ## 2026-12-16: After paying: one text page for every version, then Lingon's own page
 

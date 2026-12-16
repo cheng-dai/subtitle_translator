@@ -8,7 +8,7 @@ export default function HolidayTree() {
     <svg
       aria-hidden="true"
       viewBox="0 0 12 14"
-      className="h-3.5 w-3"
+      className="-my-1 h-6 w-[21px]"
       data-testid="holiday-tree"
     >
       <path d="M6 0.5 L9.5 5.5 H7.8 L11 10 H1 L4.2 5.5 H2.5 Z" fill="#3f7d3a" />

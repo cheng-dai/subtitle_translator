@@ -16,9 +16,9 @@ From 1 December to Tjugondag Knut (13 January) a small drawn tree sits after
 (hidden from screen readers) and checks the date itself, because a shipped
 version can't be changed without another release; it comes back each
 December. Drawn rather than the 🎄 emoji, which looks different on every
-system. A light snowfall (16 pale grey-blue flakes, 9–16 s each) drifts
-behind the popup's content over the same dates; it never covers controls or
-text, is hidden from screen readers and is off for reduced motion.
+system. Over the same dates, nine pale six-armed snowflakes (the icon set's
+Snowflake) drift and turn behind the header only, so the controls below stay
+calm; hidden from screen readers and off for reduced motion.
 
 **Decided by:** the product owner (the tree, its size, the snow); Claude
 (dates, drawing, how light the snow is).

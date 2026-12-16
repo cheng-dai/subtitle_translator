@@ -35,14 +35,14 @@ body,
   color: #fff;
 }
 
-/* Holiday snow (HolidaySnow.tsx). Each flake rides a column as tall as the
-   popup that starts just above it, so translateY(100%) carries the flake from
-   the top edge to the bottom whatever the popup's height. */
+/* Holiday snow (HolidaySnow.tsx), in the header only. Each flake rides a
+   column as tall as the header that starts just above it, so translateY(100%)
+   carries the flake from the top edge to the bottom. */
 .holiday-snow-fall {
   position: absolute;
   top: -100%;
   height: 100%;
-  width: 8px;
+  width: 12px;
   animation-name: holiday-snow-fall;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
@@ -53,8 +53,10 @@ body,
   position: absolute;
   bottom: 0;
   left: 0;
-  border-radius: 9999px;
-  background: #cbd5e1;
+  color: #94a3b8;
+  animation-name: holiday-snow-spin;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
 }
 
 @keyframes holiday-snow-fall {
@@ -71,7 +73,13 @@ body,
     transform: translate3d(calc(var(--sway) * -1), 75%, 0);
   }
   100% {
-    transform: translate3d(0, calc(100% + 8px), 0);
+    transform: translate3d(0, calc(100% + 12px), 0);
+  }
+}
+
+@keyframes holiday-snow-spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 

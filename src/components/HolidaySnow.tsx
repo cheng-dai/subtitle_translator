@@ -1,24 +1,26 @@
 import { useMemo } from "react";
+import { Snowflake } from "lucide-react";
 import { isHolidaySeason } from "@/data/season";
 
-const FLAKES = 16;
+const FLAKES = 9;
 
-// A light snowfall behind the popup's content during the holidays (the same
-// dates as the tree). Pale and sparse so text stays easy to read; hidden from
-// screen readers and switched off for people who prefer less motion
-// (popup.css).
+// Snowflakes drifting down behind the popup header during the holidays (the
+// same dates as the tree). Only in the header, so the controls below stay
+// calm; pale, so the real icons stay readable. Hidden from screen readers and
+// switched off for people who prefer less motion (popup.css).
 export default function HolidaySnow() {
   const flakes = useMemo(
     () =>
       Array.from({ length: FLAKES }, (_, index) => ({
-        left: `${((index + 0.5) / FLAKES) * 100 + (Math.random() - 0.5) * 5}%`,
-        size: 3 + Math.random() * 3,
-        duration: 9 + Math.random() * 7,
-        // Negative delays start each flake part-way down, so the popup opens
-        // with snow already falling instead of an empty first few seconds.
-        delay: -Math.random() * 16,
-        sway: 6 + Math.random() * 10,
-        opacity: 0.55 + Math.random() * 0.45,
+        left: `${((index + 0.5) / FLAKES) * 100 + (Math.random() - 0.5) * 8}%`,
+        size: 7 + Math.round(Math.random() * 5),
+        duration: 4.5 + Math.random() * 3.5,
+        // Negative delays start each flake part-way down, so the header opens
+        // with snow already falling.
+        delay: -Math.random() * 8,
+        sway: 3 + Math.random() * 6,
+        spin: (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 6),
+        opacity: 0.6 + Math.random() * 0.4,
       })),
     [],
   );
@@ -37,9 +39,11 @@ export default function HolidaySnow() {
             ["--sway" as string]: `${flake.sway}px`,
           }}
         >
-          <span
+          <Snowflake
+            size={flake.size}
+            strokeWidth={2.25}
             className="holiday-snow-flake"
-            style={{ width: flake.size, height: flake.size, opacity: flake.opacity }}
+            style={{ opacity: flake.opacity, animationDuration: `${Math.abs(flake.spin)}s`, animationDirection: flake.spin < 0 ? "reverse" : "normal" }}
           />
         </span>
       ))}

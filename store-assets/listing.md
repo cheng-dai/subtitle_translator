@@ -29,10 +29,13 @@ Lingon is not affiliated with SVT, UR or YouTube.
 what you watch" on pale sage (#eef2ec), soft enough for the store's light and
 dark themes. Upload under Store listing → Graphic assets → Small
 promo tile; without one the store shows the icon on a plain white card.
-Source: `source/promo-tile.html`, rendered at 440×280 with headless Chrome:
+Set in Albert Sans (SIL Open Font License; the font and its licence are in
+`source/fonts/`). Source: `source/promo-tile.html`, rendered at 440×280 with
+headless Chrome from `store-assets/`:
 `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new
---hide-scrollbars --force-device-scale-factor=1 --window-size=440,280
---screenshot=promo-tile-440x280.png source/promo-tile.html`
+--hide-scrollbars --allow-file-access-from-files --force-device-scale-factor=1
+--virtual-time-budget=3000 --window-size=440,280
+--screenshot="$PWD/promo-tile-440x280.png" "file://$PWD/source/promo-tile.html"`
 
 ## Screenshots
 

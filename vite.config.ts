@@ -16,13 +16,17 @@ export default defineConfig({
         copyFileSync("src/popup.html", "dist/popup.html");
         copyFileSync("src/dashboard.html", "dist/dashboard.html");
         copyFileSync("src/settings.html", "dist/settings.html");
+        copyFileSync("src/whats-new.html", "dist/whats-new.html");
+        copyFileSync("src/purchased.html", "dist/purchased.html");
 
         // Copy non-built JS files
         copyFileSync("src/background.js", "dist/background.js");
         copyFileSync("src/analytics-store.js", "dist/analytics-store.js");
         copyFileSync("src/content.js", "dist/content.js");
-        copyFileSync("src/subtitle-explanations.js", "dist/subtitle-explanations.js");
+        // subtitle-explanations.js (Explain) is held back from releases for now;
+        // see docs/decisions.md for how to turn it back on.
         copyFileSync("src/watch-tracker.js", "dist/watch-tracker.js");
+        copyFileSync("src/youtube-bridge.js", "dist/youtube-bridge.js");
 
         // Copy CSS files
         copyFileSync("src/content.css", "dist/content.css");
@@ -43,6 +47,8 @@ export default defineConfig({
         popup: resolve(__dirname, "src/popup.tsx"),
         dashboard: resolve(__dirname, "src/dashboard.tsx"),
         settings: resolve(__dirname, "src/settings.tsx"),
+        "whats-new": resolve(__dirname, "src/whats-new.tsx"),
+        purchased: resolve(__dirname, "src/purchased.tsx"),
       },
       output: {
         entryFileNames: "[name].js",

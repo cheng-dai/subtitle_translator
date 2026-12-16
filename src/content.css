@@ -107,12 +107,17 @@
   padding: 8px 16px 10px;
 }
 
-#svt-english-subtitles [data-original-subtitle-text],
-#svt-english-subtitles [data-translated-subtitle-text] {
+/* A row per language; blank space in a row belongs to the drag area. */
+#svt-english-subtitles [data-subtitle-line] {
   display: block;
   unicode-bidi: plaintext;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* Only the words themselves are selectable text. */
+#svt-english-subtitles [data-original-subtitle-text],
+#svt-english-subtitles [data-translated-subtitle-text] {
   -webkit-user-select: text;
   user-select: text;
   cursor: text;
@@ -131,37 +136,57 @@
 }
 
 /* Keep each language in its column even while the translation is loading. */
-#svt-english-subtitles[data-subtitle-layout="side-by-side"] [data-original-subtitle-text] {
+#svt-english-subtitles[data-subtitle-layout="side-by-side"] [data-subtitle-line="original"] {
   grid-column: 1;
   grid-row: 1;
 }
 
-#svt-english-subtitles[data-subtitle-layout="side-by-side"] [data-translated-subtitle-text] {
+#svt-english-subtitles[data-subtitle-layout="side-by-side"] [data-subtitle-line="translation"] {
   grid-column: 2;
   grid-row: 1;
   margin-top: 0;
 }
 
-#svt-english-subtitles [data-original-subtitle-text] {
+#svt-english-subtitles [data-subtitle-line="original"] {
   font-weight: 600;
   font-size: 1.25em;
   color: #fde68a;
 }
 
-#svt-english-subtitles [data-translated-subtitle-text] {
+#svt-english-subtitles [data-subtitle-line="translation"] {
   font-size: 1em;
   color: #ffffff;
 }
 
 #svt-english-subtitles [data-subtitle-controls] {
   position: relative;
-  display: grid;
-  /* Navigation on the left, repetition on the right, with a flexible spacer. */
-  grid-template-columns: max-content max-content minmax(8px, 1fr) max-content max-content max-content;
+  display: flex;
+  flex-wrap: wrap;
+  /* Moving between and replaying sentences on the left; Explain on the right.
+     On narrow players the right group wraps below as one unit. */
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 8px;
   /* Keep the right-hand group clear of the corner resize handle. */
   margin: 8px 10px 0 0;
   width: calc(100% - 10px);
   pointer-events: none;
+}
+
+#svt-english-subtitles [data-subtitle-playback],
+#svt-english-subtitles [data-subtitle-navigation],
+#svt-english-subtitles [data-subtitle-tools] {
+  display: flex;
+  align-items: center;
+}
+
+#svt-english-subtitles [data-subtitle-playback] {
+  gap: 8px;
+}
+
+#svt-english-subtitles [data-subtitle-tools] {
+  gap: 8px;
+  margin-left: auto;
 }
 
 #svt-english-subtitles [data-subtitle-controls]:has([data-subtitle-replay-status]:not(:empty)) {
@@ -188,17 +213,171 @@
   pointer-events: auto;
 }
 
+/* ‹ ↺ › form one segmented control of equal icon buttons. */
 #svt-english-subtitles [data-subtitle-controls] [data-subtitle-replay] {
-  grid-column: 5;
-  grid-row: 1;
-  border-radius: 0 8px 8px 0;
+  min-width: 30px;
+  padding: 0 7px;
+  margin-left: -1px;
+  border-radius: 0;
+  font-size: 16px;
 }
 
-#svt-english-subtitles [data-subtitle-controls] [data-subtitle-explain] {
-  grid-column: 6;
-  grid-row: 1;
-  margin-left: 8px;
+
+/* 文A and − sit together on the overlay's top-right corner, like "Show
+   subtitles" on the player. They sit just above the box so they never cover
+   the first line, and appear while the overlay is pointed at. The bottom
+   padding bridges the gap, so moving up to them keeps the overlay hovered. */
+#svt-english-subtitles [data-subtitle-corner] {
+  position: absolute;
+  bottom: 100%;
+  right: 4px;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  padding-bottom: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+#svt-english-subtitles:hover [data-subtitle-corner],
+#svt-english-subtitles:focus-within [data-subtitle-corner],
+#svt-english-subtitles[data-controls-visible="true"] [data-subtitle-corner] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#svt-english-subtitles [data-subtitle-corner] button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0 5px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  background: rgba(16, 18, 23, 0.6);
+  color: rgba(255, 255, 255, 0.9);
+  font: 500 12px/1 system-ui, sans-serif;
+  text-shadow: none;
+  cursor: pointer;
+}
+
+#svt-english-subtitles [data-subtitle-corner] [data-subtitle-hide] {
+  padding: 0;
+  font-size: 16px;
+}
+
+/* 文A: plain while the translation shows, struck through while it is hidden.
+   (Yellow is only its hover colour, like the other buttons.) */
+#svt-english-subtitles [data-subtitle-corner] [data-subtitle-translation-toggle] {
+  position: relative;
+}
+
+#svt-english-subtitles [data-subtitle-corner] [data-subtitle-translation-toggle][aria-pressed="false"]::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  top: 50%;
+  border-top: 1.5px solid currentColor;
+  transform: rotate(-35deg);
+  pointer-events: none;
+}
+
+#svt-english-subtitles [data-subtitle-corner] button:hover,
+#svt-english-subtitles [data-subtitle-corner] button:focus-visible {
+  background: rgba(40, 43, 50, 0.96);
   color: #fde68a;
+}
+
+#svt-english-subtitles [data-subtitle-corner] button:focus-visible {
+  outline: 2px solid #fde68a;
+  outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  #svt-english-subtitles [data-subtitle-corner] button {
+    min-width: 36px;
+    height: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #svt-english-subtitles [data-subtitle-corner] {
+    transition: none;
+  }
+}
+
+/* Yellow means on or hovered; white means available. On: a slow replay is
+   running or the explanation panel is open. 文A instead shows "off" with a
+   line through it (see the corner rules). */
+#svt-english-subtitles [data-subtitle-controls] [data-subtitle-slow-replay][data-active="true"],
+#svt-english-subtitles [data-subtitle-controls] [data-subtitle-explain][aria-expanded="true"] {
+  color: #fde68a;
+}
+
+/* Translation hidden: show the original only, and use the full width in side-by-side. */
+#svt-english-subtitles[data-translation-hidden="true"] [data-subtitle-line="translation"] {
+  display: none;
+}
+
+#svt-english-subtitles[data-translation-hidden="true"][data-subtitle-layout="side-by-side"] [data-subtitle-text-pair] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Hidden by the viewer, while subtitles keep loading underneath. */
+#svt-english-subtitles[data-user-hidden="true"] {
+  display: none !important;
+}
+
+#lingon-show-subtitles {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 9999;
+  box-sizing: border-box;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 8px;
+  background: rgba(16, 18, 23, 0.72);
+  color: #fde68a;
+  font: 500 12px/1.3 system-ui, sans-serif;
+  text-shadow: none;
+  cursor: pointer;
+  opacity: 1;
+  transition: opacity 200ms ease;
+}
+
+#lingon-show-subtitles:hover,
+#lingon-show-subtitles:focus-visible {
+  background: rgba(40, 43, 50, 0.96);
+}
+
+#lingon-show-subtitles:focus-visible {
+  outline: 2px solid #fde68a;
+  outline-offset: 2px;
+}
+
+/* Fades like the player's own controls, but always shows when focused. */
+#lingon-show-subtitles[data-idle="true"]:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  #lingon-show-subtitles {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #lingon-show-subtitles {
+    transition: none;
+  }
 }
 
 #svt-english-subtitles [data-explain-selection],
@@ -282,37 +461,12 @@
   display: none !important;
 }
 
-@media (max-width: 600px) {
-  #svt-english-subtitles [data-subtitle-controls] {
-    grid-template-columns: max-content max-content minmax(0, 1fr);
-    row-gap: 6px;
-  }
-  #svt-english-subtitles [data-subtitle-controls] button[data-subtitle-slow-replay] {
-    grid-column: 1;
-    grid-row: 2;
-  }
-  #svt-english-subtitles [data-subtitle-controls] [data-subtitle-replay] {
-    grid-column: 2;
-    grid-row: 2;
-  }
-  #svt-english-subtitles [data-subtitle-controls] [data-subtitle-explain] {
-    grid-column: 3;
-    grid-row: 2;
-    justify-self: end;
-  }
-}
 
-#svt-english-subtitles [data-subtitle-controls] [data-subtitle-slow-replay] {
-  grid-column: 4;
-  grid-row: 1;
-  margin-right: -1px;
-  border-radius: 8px 0 0 8px;
-}
-
-#svt-english-subtitles [data-subtitle-controls] button:hover,
-#svt-english-subtitles [data-subtitle-controls] button:focus-visible {
+/* Hover and keyboard focus turn a usable button yellow, whatever its state. */
+#svt-english-subtitles [data-subtitle-controls] button:not(:disabled):hover,
+#svt-english-subtitles [data-subtitle-controls] button:not(:disabled):focus-visible {
   background: rgba(40, 43, 50, 0.96);
-  color: #ffffff;
+  color: #fde68a;
 }
 
 #svt-english-subtitles [data-subtitle-controls] button:focus-visible {
@@ -327,24 +481,22 @@
 
 #svt-english-subtitles [data-subtitle-controls] [data-subtitle-previous],
 #svt-english-subtitles [data-subtitle-controls] [data-subtitle-next] {
-  grid-row: 1;
   min-width: 30px;
   padding: 0 7px;
   font-size: 18px;
 }
 
 #svt-english-subtitles [data-subtitle-controls] [data-subtitle-previous] {
-  grid-column: 1;
   border-radius: 8px 0 0 8px;
 }
 
 #svt-english-subtitles [data-subtitle-controls] [data-subtitle-next] {
-  grid-column: 2;
   margin-left: -1px;
   border-radius: 0 8px 8px 0;
 }
 
 #svt-english-subtitles [data-subtitle-controls] [data-subtitle-previous]:disabled,
+#svt-english-subtitles [data-subtitle-controls] [data-subtitle-replay]:disabled,
 #svt-english-subtitles [data-subtitle-controls] [data-subtitle-next]:disabled {
   visibility: visible;
   opacity: 0.35;
@@ -376,22 +528,19 @@
   }
 }
 
-#svt-english-subtitles:not([data-subtitle-layout="side-by-side"]) [data-original-subtitle-text]:not(:empty) + [data-translated-subtitle-text]:not(:empty) {
+#svt-english-subtitles:not([data-subtitle-layout="side-by-side"]) [data-subtitle-line="original"]:has(> :not(:empty)) + [data-subtitle-line="translation"]:has(> :not(:empty)) {
   margin-top: 0.3em;
 }
 
-#svt-english-subtitles [data-original-subtitle-text]:empty,
-#svt-english-subtitles [data-translated-subtitle-text]:empty {
+#svt-english-subtitles [data-subtitle-line]:has(> :empty) {
   display: none;
 }
 
+/* Small and tucked into the corners so they never cover the ‹ button or text. */
 .subtitle-resize-handle {
   position: absolute;
-  right: 4px;
-  bottom: 4px;
-  width: 18px;
-  height: 18px;
-  cursor: nwse-resize;
+  width: 14px;
+  height: 14px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms ease;
@@ -401,14 +550,21 @@
 .subtitle-resize-handle::after {
   content: "";
   position: absolute;
-  right: 1px;
-  bottom: 1px;
   width: 9px;
   height: 9px;
-  border-right: 2px solid rgba(255, 255, 255, 0.95);
-  border-bottom: 2px solid rgba(255, 255, 255, 0.95);
-  border-radius: 0 0 3px 0;
+  border: 0 solid rgba(255, 255, 255, 0.95);
 }
+
+/* One handle per corner, each drawn as an L that hugs its corner. */
+.subtitle-resize-handle[data-subtitle-resize-handle="bottom-right"] { right: 2px; bottom: 2px; cursor: nwse-resize; }
+.subtitle-resize-handle[data-subtitle-resize-handle="bottom-left"] { left: 2px; bottom: 2px; cursor: nesw-resize; }
+.subtitle-resize-handle[data-subtitle-resize-handle="top-right"] { right: 2px; top: 2px; cursor: nesw-resize; }
+.subtitle-resize-handle[data-subtitle-resize-handle="top-left"] { left: 2px; top: 2px; cursor: nwse-resize; }
+
+.subtitle-resize-handle[data-subtitle-resize-handle="bottom-right"]::after { right: 1px; bottom: 1px; border-right-width: 2px; border-bottom-width: 2px; border-radius: 0 0 3px 0; }
+.subtitle-resize-handle[data-subtitle-resize-handle="bottom-left"]::after { left: 1px; bottom: 1px; border-left-width: 2px; border-bottom-width: 2px; border-radius: 0 0 0 3px; }
+.subtitle-resize-handle[data-subtitle-resize-handle="top-right"]::after { right: 1px; top: 1px; border-right-width: 2px; border-top-width: 2px; border-radius: 0 3px 0 0; }
+.subtitle-resize-handle[data-subtitle-resize-handle="top-left"]::after { left: 1px; top: 1px; border-left-width: 2px; border-top-width: 2px; border-radius: 3px 0 0 0; }
 
 #svt-english-subtitles:hover .subtitle-resize-handle,
 #svt-english-subtitles:focus-within .subtitle-resize-handle,
@@ -502,4 +658,61 @@
   100% {
     width: 100%;
   }
+}
+
+/* While Lingon shows a YouTube track, hide YouTube's own captions so the
+   sentence is not shown twice (Lingon may load captions through the player). */
+html[data-lingon-captions="active"] #movie_player .ytp-caption-window-container {
+  display: none !important;
+}
+
+/* One-time "Lingon updated" note. It sits just above the subtitle block so the
+   subtitles do not move, and hides with the overlay. */
+#svt-english-subtitles [data-lingon-update-notice] {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 36px);
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid rgba(253, 230, 138, 0.35);
+  border-radius: 8px;
+  background: rgba(16, 18, 23, 0.92);
+  color: rgba(255, 255, 255, 0.9);
+  font: 500 13px/1.3 system-ui, sans-serif;
+  text-shadow: none;
+  white-space: nowrap;
+  cursor: default;
+}
+
+#svt-english-subtitles [data-lingon-update-notice] button {
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.9);
+  font: inherit;
+  cursor: pointer;
+}
+
+#svt-english-subtitles [data-lingon-update-notice] [data-update-notice-close] {
+  border-color: transparent;
+  font-size: 16px;
+  line-height: 1;
+}
+
+#svt-english-subtitles [data-lingon-update-notice] button:hover,
+#svt-english-subtitles [data-lingon-update-notice] button:focus-visible {
+  background: rgba(40, 43, 50, 0.96);
+  color: #fde68a;
+}
+
+#svt-english-subtitles [data-lingon-update-notice] button:focus-visible {
+  outline: 2px solid #fde68a;
+  outline-offset: 2px;
 }

@@ -1,13 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  BarChart3,
-  Clock3,
-  ExternalLink,
-  Flame,
-  RotateCcw,
-  PlayCircle,
-} from "lucide-react";
+import { ExternalLink, PlayCircle } from "lucide-react";
 import PageNavigation from "@/components/PageNavigation";
 import {
   ANALYTICS_PREFIX,
@@ -17,7 +10,7 @@ import "./dashboard.css";
 
 interface VideoActivity {
   videoId: string;
-  provider: "svt" | "urplay";
+  provider: "svt" | "urplay" | "youtube";
   title: string;
   url: string;
   watchedSeconds: number;
@@ -111,19 +104,19 @@ function ActivityChart({ days, metric }: { days: DayActivity[]; metric: "listeni
         const day = new Date(`${date}T12:00:00`);
         const label = metric === "replays" ? `${seconds} ${seconds === 1 ? "replay" : "replays"}` : formatDuration(seconds);
         return (
-          <div key={date} role="listitem" tabIndex={0} aria-label={`${date}: ${label}`} className="group flex min-w-0 flex-1 flex-col items-center gap-2 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500">
+          <div key={date} role="listitem" tabIndex={0} aria-label={`${date}: ${label}`} className="group flex min-w-0 flex-1 flex-col items-center gap-2 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900">
             <div className="relative flex h-40 w-full items-end justify-center">
-              <div className="pointer-events-none absolute -top-8 z-10 hidden whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-[11px] font-medium text-white shadow-lg group-hover:block group-focus-visible:block">
+              <div className="pointer-events-none absolute -top-8 z-10 hidden whitespace-nowrap rounded-sm bg-neutral-900 px-2 py-1 text-[11px] font-medium text-white group-hover:block group-focus-visible:block">
                 {day.toLocaleDateString(undefined, { month: "short", day: "numeric" })} · {label}
               </div>
               <div
-                className={`w-full max-w-9 rounded-t-md transition-all ${
-                  seconds > 0 ? "bg-orange-500 group-hover:bg-orange-600" : "bg-stone-200"
+                className={`w-full max-w-9 transition-all ${
+                  seconds > 0 ? "bg-neutral-900 group-hover:bg-neutral-500" : "bg-neutral-200"
                 }`}
                 style={{ height: `${height}%` }}
               />
             </div>
-            <span className="text-[10px] font-medium uppercase text-slate-500">
+            <span className="text-[10px] font-medium text-neutral-500">
               {new Intl.DateTimeFormat(undefined, { weekday: "narrow" }).format(day)}
             </span>
           </div>
@@ -134,26 +127,19 @@ function ActivityChart({ days, metric }: { days: DayActivity[]; metric: "listeni
 }
 
 function StatCard({
-  icon,
   label,
   value,
   detail,
 }: {
-  icon: React.ReactNode;
   label: string;
   value: string;
   detail: string;
 }) {
   return (
-    <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-          {label}
-        </span>
-        <span className="rounded-lg bg-orange-50 p-2 text-orange-600">{icon}</span>
-      </div>
-      <p className="mt-4 text-3xl font-semibold tracking-tight text-slate-900">{value}</p>
-      <p className="mt-1 text-xs text-slate-500">{detail}</p>
+    <div className="rounded-none border border-neutral-200 bg-white p-5">
+      <span className="text-xs text-neutral-500">{label}</span>
+      <p className="mt-4 text-3xl font-medium tracking-tight text-neutral-900">{value}</p>
+      <p className="mt-1 text-xs text-neutral-500">{detail}</p>
     </div>
   );
 }
@@ -211,79 +197,76 @@ const Dashboard = () => {
   }, [snapshot]);
 
   if (loading) {
-    return <div className="grid min-h-screen place-items-center text-sm text-slate-500">Loading activity…</div>;
+    return <div className="grid min-h-screen place-items-center text-sm text-neutral-500">Loading activity…</div>;
   }
 
   return (
-    <main className="mx-auto w-full max-w-6xl px-8 py-10 text-slate-900">
+    <main className="mx-auto w-full max-w-6xl px-8 py-10 text-neutral-900">
       <header className="flex flex-wrap items-start justify-between gap-6">
         <div>
-          <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-orange-600">
-            <BarChart3 size={17} /> Lingon
-          </div>
-          <h1 className="text-4xl font-semibold tracking-tight">Statistics</h1>
-          <p className="mt-2 max-w-xl text-sm leading-6 text-slate-500">
-            A private view of your SVT Play and UR Play practice. Everything here stays in this browser.
+          <h1 className="text-3xl font-normal tracking-tight">Statistics</h1>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-neutral-500">
+            A private view of your SVT Play, UR Play and YouTube practice. Everything here stays in this browser.
           </p>
         </div>
         <PageNavigation current="statistics" />
       </header>
 
       {!snapshot.trackingEnabled && (
-        <p role="status" className="mt-6 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-900">
+        <p role="status" className="mt-6 rounded-none border border-neutral-200 bg-neutral-100 px-4 py-3 text-sm text-neutral-900">
           Activity tracking is paused. <a href="settings.html#activity" className="font-medium underline">Manage in Settings</a>
         </p>
       )}
 
       <section className="mt-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard icon={<Clock3 size={19} />} label="Listening today" value={formatDuration(metrics.todaySeconds)} detail="Time spent watching" />
-        <StatCard icon={<PlayCircle size={19} />} label="This week" value={formatDuration(metrics.weekSeconds)} detail="Listening over the last seven days" />
-        <StatCard icon={<Flame size={19} />} label="Practice streak" value={`${metrics.streak} ${metrics.streak === 1 ? "day" : "days"}`} detail="Consecutive days watching or replaying" />
-        <StatCard icon={<RotateCcw size={19} />} label="Total replays" value={metrics.replays.toLocaleString()} detail={`${metrics.todayReplays} today · ${metrics.weekReplays} this week`} />
+        <StatCard label="Listening today" value={formatDuration(metrics.todaySeconds)} detail="Time spent watching" />
+        <StatCard label="This week" value={formatDuration(metrics.weekSeconds)} detail="Listening over the last seven days" />
+        <StatCard label="Practice streak" value={`${metrics.streak} ${metrics.streak === 1 ? "day" : "days"}`} detail="Consecutive days watching or replaying" />
+        <StatCard label="Total replays" value={metrics.replays.toLocaleString()} detail={`${metrics.todayReplays} today · ${metrics.weekReplays} this week`} />
       </section>
 
-      <section className="mt-4 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
+      <section className="mt-4 rounded-none border border-neutral-200 bg-white p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="text-base font-semibold">Your practice · last 14 days</h2>
-            <p className="mt-1 text-xs text-slate-500">{chartMetric === "listening" ? "Playback time, excluding pauses and seeks." : "Each successful replay counts once, at either speed."}</p>
+            <h2 className="text-base font-medium">Your practice · last 14 days</h2>
+            <p className="mt-1 text-xs text-neutral-500">{chartMetric === "listening" ? "Playback time, excluding pauses and seeks." : "Each successful replay counts once, at either speed."}</p>
           </div>
-          <div role="group" aria-label="Practice chart metric" className="flex gap-1 rounded-lg bg-stone-100 p-1">
+          <div role="group" aria-label="Practice chart metric" className="flex border border-neutral-200">
             {(["listening", "replays"] as const).map((metric) => (
-              <button key={metric} type="button" aria-pressed={chartMetric === metric} onClick={() => setChartMetric(metric)} className={`rounded-md px-3 py-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 ${chartMetric === metric ? "bg-white text-orange-700 shadow-sm" : "text-slate-500 hover:text-slate-900"}`}>
+              <button key={metric} type="button" aria-pressed={chartMetric === metric} onClick={() => setChartMetric(metric)} className={`px-3 py-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 ${chartMetric === metric ? "bg-neutral-900 text-white" : "text-neutral-500 hover:text-neutral-900"}`}>
                 {metric === "listening" ? "Listening time" : "Replays"}
               </button>
             ))}
           </div>
         </div>
         <ActivityChart days={snapshot.days} metric={chartMetric} />
-        <p className="mt-3 text-xs text-slate-500">Replay counts start with this update; earlier replays are not available.</p>
+        <p className="mt-3 text-xs text-neutral-500">Replay counts start with this update; earlier replays are not available.</p>
       </section>
 
-      <section className="mt-4 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
-        <div className="flex items-center justify-between border-b border-stone-200 px-6 py-5">
+      <section className="mt-4 overflow-hidden rounded-none border border-neutral-200 bg-white">
+        <div className="flex items-center justify-between border-b border-neutral-200 px-6 py-5">
           <div>
-            <h2 className="text-base font-semibold">Return to your practice</h2>
-            <p className="mt-1 text-xs text-slate-500">Recent programmes and how often you replayed a sentence.</p>
+            <h2 className="text-base font-medium">Return to your practice</h2>
+            <p className="mt-1 text-xs text-neutral-500">Recent programmes and how often you replayed a sentence.</p>
           </div>
         </div>
         {snapshot.videos.length > 0 ? (
-          <div className="divide-y divide-stone-100">
+          <div className="divide-y divide-neutral-100">
             {snapshot.videos.slice(0, 12).map((video) => {
               return (
                 <div key={video.videoId} className="grid grid-cols-[minmax(0,1fr)_120px_130px_110px] items-center gap-5 px-6 py-4">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${video.provider === "svt" ? "bg-rose-50 text-rose-700" : "bg-sky-50 text-sky-700"}`}>
-                        {video.provider === "svt" ? "SVT" : "UR"}
+                      <span className={`rounded-sm px-1.5 py-0.5 text-[9px] font-medium ${video.provider === "svt" ? "border border-neutral-300 text-neutral-500" : video.provider === "youtube" ? "border border-neutral-300 text-neutral-500" : "border border-neutral-300 text-neutral-500"}`}>
+                        {video.provider === "svt" ? "SVT" : video.provider === "youtube" ? "YouTube" : "UR"}
                       </span>
                       <p className="truncate text-sm font-medium">{video.title}</p>
                     </div>
                   </div>
-                  <span className="text-xs text-slate-500">{video.replayCount} {video.replayCount === 1 ? "replay" : "replays"}</span>
-                  <span className="text-xs text-slate-500">{formatLastWatched(video.lastWatchedAt)}</span>
+                  <span className="text-xs text-neutral-500">{video.replayCount} {video.replayCount === 1 ? "replay" : "replays"}</span>
+                  <span className="text-xs text-neutral-500">{formatLastWatched(video.lastWatchedAt)}</span>
                   {video.url ? (
-                    <a href={video.url} target="_blank" rel="noreferrer" className="inline-flex items-center justify-end gap-1.5 text-xs font-semibold text-orange-700 hover:text-orange-800">
+                    <a href={video.url} target="_blank" rel="noreferrer" className="inline-flex items-center justify-end gap-1.5 text-xs font-medium text-neutral-900 hover:text-neutral-500">
                       Open <ExternalLink size={13} />
                     </a>
                   ) : <span />}
@@ -293,16 +276,16 @@ const Dashboard = () => {
           </div>
         ) : (
           <div className="px-6 py-16 text-center">
-            <PlayCircle className="mx-auto text-stone-300" size={34} />
-            <h3 className="mt-4 text-sm font-semibold">No activity yet</h3>
-            <p className="mt-1 text-xs text-slate-500">Play a video on SVT Play or UR Play and your progress will appear here.</p>
+            <PlayCircle className="mx-auto text-neutral-300" size={34} />
+            <h3 className="mt-4 text-sm font-medium">No activity yet</h3>
+            <p className="mt-1 text-xs text-neutral-500">Play a video on SVT Play or UR Play and your progress will appear here.</p>
           </div>
         )}
       </section>
 
-      <footer className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 py-6">
-        <p className="text-xs text-slate-500">Lingon stores compact totals—not subtitle text or page content.</p>
-        <a href="settings.html#activity" className="text-xs font-medium text-orange-700 underline">Privacy &amp; data settings</a>
+      <footer className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-neutral-200 py-6">
+        <p className="text-xs text-neutral-500">Lingon stores compact totals—not subtitle text or page content.</p>
+        <a href="settings.html#activity" className="text-xs font-medium text-neutral-900 underline">Privacy &amp; data settings</a>
       </footer>
     </main>
   );

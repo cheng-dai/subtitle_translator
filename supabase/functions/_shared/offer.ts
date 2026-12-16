@@ -1,21 +1,22 @@
 import type Stripe from "npm:stripe@^22";
 
+// STRIPE_PRICE_ID only points at the product; the product's default price in
+// the Stripe dashboard is what's charged, so the price can change without
+// touching secrets. Expanding fetches the price, its product and the default
+// price in one request instead of three in a row.
 export async function getCurrentPrice(
   stripe: Stripe,
 ): Promise<Stripe.Price> {
   const configuredPrice = await stripe.prices.retrieve(
     Deno.env.get("STRIPE_PRICE_ID")!,
+    { expand: ["product.default_price"] },
   );
-  const productId = typeof configuredPrice.product === "string"
-    ? configuredPrice.product
-    : configuredPrice.product.id;
-  const product = await stripe.products.retrieve(productId);
-  const defaultPriceId = typeof product.default_price === "string"
+  const product = configuredPrice.product;
+  const defaultPrice = typeof product === "object" && !product.deleted &&
+      typeof product.default_price === "object"
     ? product.default_price
-    : product.default_price?.id;
-  const price = defaultPriceId
-    ? await stripe.prices.retrieve(defaultPriceId)
-    : configuredPrice;
+    : null;
+  const price = defaultPrice ?? configuredPrice;
 
   if (!price.active || price.type !== "one_time" || price.unit_amount == null) {
     throw new Error("The product default must be an active fixed one-time price");

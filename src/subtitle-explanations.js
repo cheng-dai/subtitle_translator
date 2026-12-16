@@ -15,6 +15,8 @@
     const explain = makeButton("Explain", "data-subtitle-explain");
     explain.title = "Explain this subtitle with AI";
     explain.disabled = true;
+    // "On" (shown in yellow) while its explanation panel is open.
+    explain.setAttribute("aria-expanded", "false");
     controls.appendChild(explain);
     const selectionButton = makeButton("Explain selection", "data-explain-selection");
     selectionButton.hidden = true;
@@ -58,6 +60,7 @@
     function closePanel(focus = false) {
       version++;
       panel.hidden = true;
+      explain.setAttribute("aria-expanded", "false");
       body.textContent = "";
       lastInput = null;
       if (focus && !explain.disabled) explain.focus();
@@ -96,6 +99,7 @@
       getVideo()?.pause();
       selectionButton.hidden = true;
       panel.hidden = false;
+      explain.setAttribute("aria-expanded", "true");
       quote.textContent = input.selectedText || input.originalText;
       body.textContent = "Explaining…";
       body.setAttribute("aria-busy", "true");

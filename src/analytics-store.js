@@ -69,7 +69,8 @@ function cleanUrl(value) {
       hostname === "svtplay.se" ||
       hostname.endsWith(".svtplay.se") ||
       hostname === "urplay.se" ||
-      hostname.endsWith(".urplay.se");
+      hostname.endsWith(".urplay.se") ||
+      hostname === "youtube.com";
     return url.protocol === "https:" && allowedHost ? url.href.slice(0, 2_000) : "";
   } catch {
     return "";
@@ -85,7 +86,7 @@ function normalizeHeartbeat(payload) {
   return {
     sessionId: cleanText(payload.sessionId, 128),
     videoId: cleanText(payload.videoId, 256),
-    provider: payload.provider === "urplay" ? "urplay" : "svt",
+    provider: ["urplay", "youtube"].includes(payload.provider) ? payload.provider : "svt",
     title: cleanText(payload.title, 300),
     url: cleanUrl(payload.url),
     durationSeconds: nonNegativeNumber(payload.durationSeconds),
@@ -218,7 +219,7 @@ export async function recordWatchProgress(storage, payload) {
 export async function recordSubtitleReplay(storage, payload = {}) {
   const eventId = cleanText(payload.eventId, 128);
   const heartbeat = normalizeHeartbeat(payload);
-  if (!/^[a-z0-9-]+$/i.test(eventId) || !/^(svt|urplay):.+$/.test(heartbeat.videoId)) {
+  if (!/^[a-z0-9-]+$/i.test(eventId) || !/^(svt|urplay|youtube):.+$/.test(heartbeat.videoId)) {
     throw new Error("A replay requires an event ID and video ID");
   }
   const currentVideoKey = videoKey(heartbeat.videoId);
@@ -239,7 +240,9 @@ export async function recordSubtitleReplay(storage, payload = {}) {
     [REPLAY_EVENTS_KEY]: retainedEvents,
     [currentVideoKey]: {
       videoId: heartbeat.videoId,
-      provider: heartbeat.videoId.startsWith("urplay:") ? "urplay" : "svt",
+      provider: heartbeat.videoId.startsWith("urplay:")
+        ? "urplay"
+        : heartbeat.videoId.startsWith("youtube:") ? "youtube" : "svt",
       title: heartbeat.title || existingVideo.title || "Untitled video",
       url: heartbeat.url || existingVideo.url || "",
       durationSeconds: heartbeat.durationSeconds || existingVideo.durationSeconds || 0,

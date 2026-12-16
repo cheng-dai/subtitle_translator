@@ -29,7 +29,7 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "Invalid subtitle request. Select a subtitle and try again." }, 400);
   }
   if (Date.now() >= input.trialStartedAt + TRIAL_DURATION_MS) {
-    return jsonResponse({ error: "AI explanations are available during the 3-day trial. Your trial has ended." }, 403);
+    return jsonResponse({ error: "AI explanations are available during the free trial. Your trial has ended." }, 403);
   }
   try {
     const admin = getAdminClient();
@@ -38,7 +38,7 @@ Deno.serve(async (request) => {
       p_trial_started_at: new Date(input.trialStartedAt).toISOString(),
     });
     if (error) throw new Error("Trial allowance unavailable");
-    if (allowance === "expired") return jsonResponse({ error: "Your 3-day AI trial has ended." }, 403);
+    if (allowance === "expired") return jsonResponse({ error: "Your free AI trial has ended." }, 403);
     if (allowance !== "allowed") return jsonResponse({ error: "The daily AI explanation limit has been reached. Please try again tomorrow." }, 429);
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",

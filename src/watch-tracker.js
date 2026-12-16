@@ -34,6 +34,13 @@
           ?.getAttribute("data-trk-share-product-id");
         return /^\d+$/.test(productId || "") ? `urplay:${productId}` : null;
       }
+
+      if (hostname === "youtube.com") {
+        const id = url.pathname === "/watch"
+          ? url.searchParams.get("v")
+          : url.pathname.match(/^\/live\/([^/?]+)/)?.[1];
+        return /^[A-Za-z0-9_-]{11}$/.test(id || "") ? `youtube:${id}` : null;
+      }
     } catch {
       return null;
     }
@@ -42,6 +49,11 @@
   }
 
   function getActiveVideo() {
+    // Ignore YouTube's hover-preview players; only the main player counts.
+    if (/(^|\.)youtube\.com$/.test(location.hostname)) {
+      return document.querySelector("#movie_player video.html5-main-video") ||
+        document.querySelector("#movie_player video");
+    }
     const videos = Array.from(document.querySelectorAll("video"));
     const visibleVideos = videos.filter((video) => {
       const rect = video.getBoundingClientRect();
@@ -68,7 +80,7 @@
       ?.getAttribute("content");
     const title = metaTitle || document.title || "Untitled video";
     return title
-      .replace(/\s*[|–-]\s*(SVT Play|UR Play)\s*$/i, "")
+      .replace(/\s*[|–-]\s*(SVT Play|UR Play|YouTube)\s*$/i, "")
       .trim();
   }
 
@@ -84,7 +96,9 @@
   }
 
   function providerForVideoId(videoId) {
-    return videoId?.startsWith("urplay:") ? "urplay" : "svt";
+    if (videoId?.startsWith("urplay:")) return "urplay";
+    if (videoId?.startsWith("youtube:")) return "youtube";
+    return "svt";
   }
 
   function createSession() {

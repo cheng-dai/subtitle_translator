@@ -1,0 +1,18 @@
+@import "./pages.css";
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-width: 320px;
+  background: #ffffff;
+}
+
+:focus-visible {
+  outline: 2px solid #171717;
+  outline-offset: 2px;
+}
+
+::selection {
+  background: #171717;
+  color: #fff;
+}

@@ -1,5 +1,5 @@
 /* Import global styles */
-@import "./styles.css";
+@import "./pages.css";
 
 html,
 body,
@@ -17,4 +17,20 @@ body,
   100% {
     transform: rotate(360deg);
   }
+}
+
+/* One keyboard focus style for the whole popup: a near-black outline that
+   clears 3:1 on white, only when focus came from the keyboard. */
+#popup :focus-visible {
+  outline: 2px solid #171717;
+  outline-offset: 2px;
+}
+
+#popup :focus:not(:focus-visible) {
+  outline: none;
+}
+
+#popup ::selection {
+  background: #171717;
+  color: #fff;
 }

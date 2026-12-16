@@ -15,6 +15,25 @@ A Chrome extension that automatically detects videos on SVT Play and provides En
 - **Private Learning Activity**: Tracks watch time, translation practice, streaks,
   and recent videos in a local dashboard
 
+## YouTube
+
+YouTube is opt-in, so updating Lingon doesn't add a new permission warning. On a
+YouTube page, open the popup and choose **Enable on YouTube**; Chrome asks for access
+to youtube.com and the page reloads with Lingon. Settings → YouTube turns it off again.
+
+Lingon also works on YouTube watch pages (`youtube.com/watch` and `/live`) in any
+language that has captions, including auto-generated ones. The subtitle's language
+comes from the selected track, and translation uses that language as the source
+(SVT Play and UR Play remain Swedish). When the captions are already in the chosen
+translation language, only the original line is shown. Lingon prefers human
+captions in the spoken language, then auto-generated captions, and hides YouTube's
+own caption window while it shows subtitles. Overlays pause during ads.
+
+`youtube-bridge.js` runs in the page's own context because caption tracks live on
+YouTube's player object. YouTube often refuses caption downloads that lack the
+player's own token, so the bridge keeps copies of caption responses the player
+fetches and, when needed, asks the player to load the selected track.
+
 ## Learning Activity Dashboard
 
 Lingon displays Swedish above the selected translation by default. In Settings,
@@ -26,23 +45,42 @@ centered subtitle block. Select text in either language to copy words or phrases
 Drag the empty area around the text up or down to adjust its height, or double-click
 that area to reset it to the bottom. Turn off the built-in subtitles in the SVT Play or UR Play
 player to prevent duplicates, then enable **Bilingual subtitles** in Lingon.
-Settings includes a **How to use Lingon** entry with these instructions. Both lines resize together;
+Settings has a short **Good to know** list of tips. Both lines resize together;
 Swedish remains visible while translation loads or if translation fails.
-**Replay** and **Replay 0.75x** stay visible in the bottom-right corner while a subtitle is active.
-Tap or click either button to replay the sentence.
-Replay 0.75x replays at 0.75× and restores the player's
-previous speed when the sentence ends or playback is interrupted.
-Use **‹ Previous** and **Next ›** in the bottom-left corner to jump between subtitle lines
-and resume playback. Track boundaries are disabled; navigation does not increase replay counts.
+The controls under the subtitle are in two groups. On the left, **‹ ↺ ›** jumps to the
+previous line, replays the current one (↺, Replay), or jumps to the next line, and resumes playback.
+Track boundaries are disabled; navigation does not increase replay counts.
+Next to them, **↺ 0.75×** replays at 0.75× and restores the player's previous speed when
+the sentence ends or playback is interrupted.
+Two display controls sit on the subtitle block's top-right corner, shown while you hover over or
+focus the block: **文A** shows or hides the translation line, and **−** hides the subtitles.
+文A has a line through it while the translation is hidden. Other buttons are white when available
+and yellow when hovered or on, such as ↺ 0.75× while a slow replay runs. A hidden overlay leaves a
+**Show subtitles** button in the top-right corner of the player, which appears whenever you move
+over or tap the player. A hidden translation is remembered on every site; hidden subtitles are
+remembered per site (SVT Play, UR Play, YouTube), like a CC setting. Subtitles keep loading while
+hidden, but nothing is translated until they are shown again.
 
-**Explain** opens an AI explanation of the current Swedish sentence. Select a word or phrase
+### AI explanations (not released yet)
+
+AI explanations are built but held back from releases: the extension does not load
+`src/subtitle-explanations.js` (see `docs/decisions.md`). When released, **Explain** opens an AI explanation of the current Swedish sentence. Select a word or phrase
 in either language, then choose **Explain selection** for a focused explanation in context.
 Selecting text pauses playback; requesting an explanation also pauses it. Resume using the
 player when ready. Both actions use a compact panel with meaning, vocabulary/grammar, and
 an example in the chosen translation language. Only an explicit Explain click sends subtitle
 text to the server and OpenAI. Explanations are cached in memory for repeated requests.
 
-The free trial is **3 days from the original installation date**, including existing trials.
+The free trial is **7 days from the first time Lingon shows subtitles**, not from installation,
+so nobody loses trial days before they use it. Installations that already started a trial keep
+their original start date, now with 7 days.
+After buying a lifetime license, Lingon unlocks itself in the browser it was bought from: the
+background worker notices Stripe's return to the `checkout-success` page and activates the key
+shown there, then replaces that plain-text page with Lingon's own thank-you page
+(`purchased.html`: the key with a copy button). Both pages show the key, for reinstalling,
+another browser or Lingon 1.8, which can't unlock itself ("Already purchased?" in the popup).
+The `checkout-success` text lives in `supabase/functions/_shared/success-page.ts`; it is plain
+text because Supabase serves HTML from its own domain as text.
 AI explanations are trial-only for now, capped at 20 new requests per installation per UTC
 day. Lifetime subtitle licenses keep their existing subtitle access but do not extend AI
 access; a separate AI subscription will be added later.
@@ -54,7 +92,8 @@ Set the server secret `OPENAI_API_KEY`; optionally set `OPENAI_EXPLANATION_MODEL
 the model. Never expose the key through a `VITE_` variable or package it with the extension.
 The local root `.env` is ignored by Git and is not uploaded automatically.
 
-Deploy migration `20260930000000_ai_explanation_trials.sql` before the function. It records
+Deploy migrations `20260930000000_ai_explanation_trials.sql` and
+`20261216000000_ai_trial_seven_days.sql` (7-day trial) before the function. It records
 the earliest trial start for an installation and atomically enforces both the 20-request daily
 allowance and a shared 1,000-request daily cap. Only the service role can call the allowance
 function. Failed provider attempts consume an allowance to bound retries and cost. The
@@ -65,6 +104,10 @@ These anonymous trials can be reset by creating a new installation identity. The
 bounds spending but does not prevent one actor from exhausting the allowance. Account-based
 entitlements are needed for the upcoming subscription. Neither trial tables nor quota tables
 store subtitle text; OpenAI requests set `store: false`.
+
+After about two hours of use across three days, the popup asks once for a Chrome Web Store
+review, next to a feedback link; **Not now** asks again only once, after 60 days. Settings
+always has **Rate Lingon** and **Send feedback**.
 
 Open the extension popup and select the **chart icon** for Statistics or the
 **gear icon** for Settings. Statistics focuses on listening time, practice streaks,
@@ -131,8 +174,8 @@ seeking. Lingon never stores subtitle text as part of activity tracking.
 
 1. Navigate to any video on SVT Play (e.g., `https://www.svtplay.se/video/...`)
 2. Click the extension icon in your browser toolbar
-3. Toggle the "Subtitles" switch to enable English subtitles
-4. If multiple subtitle tracks are available, select your preferred track from the dropdown
+3. Turn on **Bilingual subtitles** and choose a language under **Translate to**
+4. If the video has more than one subtitle track, choose one under **Original subtitles**
 5. Subtitles will appear overlaid on the video and update in real-time
 
 ## Technical Details

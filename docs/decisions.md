@@ -1,0 +1,282 @@
+# Decisions
+
+Decisions already made about how Lingon works, newest first. Before changing
+established behaviour, check here first. If you are reversing a decision, add a
+new entry that says so rather than editing the old one.
+
+Each entry gives what was decided, why, and who decided. "Proposed by Claude"
+means Claude suggested it and the product owner agreed or did not object.
+
+---
+
+## 2026-12-16: After paying: one text page for every version, then Lingon's own page
+
+The `checkout-success` page (plain text: Supabase serves HTML from its own
+domain as text, so it can't have buttons) now says Lingon unlocks itself,
+then tells anyone on an older version, or whose Lingon didn't unlock, to paste
+the key under "Already purchased?". One wording works for 1.8 and 2.0, so it
+doesn't wait for 1.8 users to update (this replaces the plan to switch the
+wording a week after 2.0).
+
+From 2.0.1, once the license has activated itself, the background replaces
+that tab with `purchased.html`: "Lingon is unlocked", the key with a copy
+button, and a short confetti in lingonberry reds and leaf greens (skipped with
+reduced motion). It is the one place the pages use colour beyond red for
+errors: the product owner wanted the moment to feel like a celebration. It only
+does so while the buyer is still on the success page.
+
+**Why:** the product owner wanted a warmer, clearer moment after paying and a
+way to copy the key; the extension's own page is the only place that can have
+them without a separate website.
+
+**Decided by:** the product owner (wording, copy button, confetti); the
+extension-page approach proposed by Claude.
+
+## 2026-12-16: Popup: honest status, a quiet trial, square and monochrome
+
+After a design critique of the popup (`.impeccable/critique/`):
+- **Status messages report what happened.** A language change shows
+  "Preparing German…" until the background answers, then "Translating into
+  German" or an error; it no longer claims success after a 2-second timer.
+  Each message sits under the control it is about, is announced to screen
+  readers, and a success clears after 3 seconds.
+- **The trial is quiet until its last day.** On most days it is a line below
+  the controls with an outlined Buy button. In the last 24 hours it moves to
+  the top with a solid Buy button and says when subtitles will stop. Licensed
+  users see "Lifetime license" at the bottom.
+- **License key entry is a real form**: labelled, Enter submits, and the
+  hint says the key was shown on the page after paying (it is not in any
+  email).
+- **One look:** square corners, a 2px black keyboard focus outline, borders
+  and the off toggle at 3:1 contrast, no knob shadow, language names instead
+  of flags (flags misnamed languages: a US flag for English, India's for
+  five). "Track" is now "Original subtitles", placed below "Translate to" so
+  nothing moves when the track list arrives.
+
+**Why:** the popup scored 25/40; fake success messages, a thin paywall and
+faint focus were the main problems. The trial card on top of every open sold
+before it helped.
+
+**Decided by:** the product owner chose the order and scope from Claude's
+critique; the copy and layout details are Claude's.
+
+## 2026-12-16: Patch versions update quietly
+
+A patch version (2.0 → 2.0.1) shows no "Lingon updated" note, no NEW badge
+and no new What's new entry; What's new keeps showing its release (2.0).
+Only a change in the first two numbers (2.0 → 2.1) announces an update.
+Someone coming from an older release (1.8 → 2.0.1) still sees that release's
+notes. The newest changelog entry is the release, not the patch.
+
+**Why:** the 7-day trial shipped days after the "Christmas update" (2.0). A
+normal 2.1 would have replaced the Christmas notes and shown everyone the
+update note again for a change that mostly matters to new installs.
+
+**Decided by:** the product owner, on Claude's recommendation.
+
+## 2026-12-16: The free trial is 7 days and starts at first use
+
+The trial was 3 days from installation. It is now 7 days, counted from the
+first time Lingon shows subtitles on a video. Until then the popup says
+"7-day free trial · Starts when you watch". Installations that already
+have a start date keep it, so their trial now ends 7 days after install;
+anyone who installed 3 to 7 days ago gets access back. AI explanations use the
+same start and length, checked by the extension, the `explain-subtitle`
+function and the database (`20261216000000_ai_trial_seven_days.sql`); a test
+keeps the three in step.
+
+**Why:** people often install Lingon and watch later, at the weekend. A
+3-day clock from install ran out before they had really tried it. A week
+covers one full cycle of watching.
+
+**Decided by:** the product owner, on Claude's recommendation (7 days); first
+use as the start was the product owner's call.
+
+## 2026-12-14: Hiding subtitles in the video is remembered per site
+
+Buttons in the overlay hide the translation line or the whole overlay. A
+hidden overlay leaves a small "Show subtitles" button in a corner of the
+player. Both states are remembered like a streaming service's CC setting:
+"translation hidden" applies on every site, "overlay hidden" is remembered per
+site (SVT Play, UR Play, YouTube). These are display settings only. Subtitles
+keep loading so the overlay returns instantly, but nothing is translated while
+it is hidden. On YouTube, hiding the overlay does not bring YouTube's own
+captions back. The popup toggle remains the on/off switch for Lingon.
+
+**Why:** people use the sites differently. Hiding Lingon for casual YouTube
+viewing should not hide it on SVT, where people come to study. Hiding the
+translation is a study preference, so it follows the user everywhere.
+
+**Decided by:** the product owner (lasting, per site); per-site scope proposed
+by Claude.
+
+## 2026-12-14: Agent instructions live in AGENTS.md
+
+`AGENTS.md` holds the instructions for coding agents; `CLAUDE.md` only imports
+it (`@AGENTS.md`).
+
+**Why:** AGENTS.md is read by several coding agents (the repo also has Cursor
+settings), while Claude Code reads CLAUDE.md. One file keeps them from drifting
+apart.
+
+**Decided by:** proposed by Claude.
+
+## 2026-12-14: Subtitles start on for new installs only
+
+New installs save `subtitlesEnabled: true`. Updates leave the saved value alone,
+so existing users who never touched the toggle stay off.
+
+**Why:** with the toggle off, a new user's first video shows nothing and Lingon
+looks broken. Existing users should not see Lingon appear on its own after an
+update. Every start-up path also checks the toggle; the page-load path used to
+skip that check.
+
+**Decided by:** the product owner, on Claude's recommendation.
+
+## 2026-12-14: The subtitle language comes from the selected track
+
+The translation source language is taken from the subtitle track instead of
+being fixed to Swedish. SVT Play and UR Play tracks are Swedish; YouTube tracks
+carry their own language code. When the original is already in the translation
+language, only the original is shown. AI explanations are told the subtitle
+language; requests without one are treated as Swedish so older versions keep
+working.
+
+**Why:** YouTube support is meant for learners of any language, not only
+Swedish.
+
+**Decided by:** the product owner.
+
+## 2026-12-14: YouTube captions are read through the page's player
+
+`youtube-bridge.js` runs in YouTube's page context to read the caption track
+list. It first downloads a track directly. When YouTube refuses (an empty
+answer, because the request lacks the player's own token), it asks the player
+to load the track and keeps a copy of the player's download. While Lingon shows
+a YouTube track, YouTube's own caption window is hidden.
+
+Lingon prefers human captions in the spoken language, then auto-generated
+captions, then other tracks. Only `youtube.com/watch` and `/live` pages are
+supported.
+
+**Why:** caption tracks are only visible inside the page, and YouTube
+increasingly rejects caption downloads that do not come from its player.
+
+**Decided by:** proposed by Claude. The player commands used (`setOption`,
+`getOption`, `loadModule`) are not documented by YouTube and may change.
+
+---
+
+## YouTube is opt-in (2026-12-15)
+
+YouTube is an optional host permission, not a content script match. Adding
+it to the manifest would grow the install warning, and Chrome turns an
+extension off for every existing user until they accept a bigger warning.
+People enable YouTube from the popup ("Enable on YouTube", shown on YouTube
+pages) or Settings → YouTube; the background then registers the YouTube
+scripts with `chrome.scripting` and reloads that tab. Removing the permission
+unregisters them. The `scripting` permission carries no warning. A test checks
+the manifest so YouTube isn't added back as a static match by accident.
+
+## Purchases activate themselves; payment stays in a Stripe tab (2026-12-15)
+
+After paying, the buyer lands on the `checkout-success` page. The background
+worker sees that tab (the licensing API host permission allows it, no "tabs"
+permission needed), fetches the same page with `format=json` and activates the
+key. It also reads the key from the old plain-text page, so the extension
+works before or after the function is deployed. A browser that already has a
+working license is left alone. The page still shows the key for reinstalls.
+
+Paying inside the popup was rejected: extensions can't load Stripe.js (no
+remote code), the popup closes when it loses focus (bank app, 3D Secure,
+password manager), and Apple Pay doesn't work there. Apple Pay and Google Pay
+are on in Stripe's payment method settings and show on Stripe's page.
+
+## Asking for reviews and feedback (2026-12-14)
+
+Feedback goes to a Tally form (`FEEDBACK_URL` in `src/data/feedback.ts`); the
+form gets the Lingon version through a hidden field named `version`. A card
+in the popup, "Enjoying Lingon?", asks for a store review once someone has
+watched 2 hours across at least 3 days (from the local statistics, so never
+with tracking off). Rules, in `src/data/review-prompt.ts`:
+- Review and feedback are offered to everyone alike; no asking "do you like
+  it?" first and sending only happy people to the store (review gating).
+- No reward for a rating (Chrome Web Store policy).
+- Choosing review or feedback ends it. "Not now" asks once more after 60
+  days, then never. Never shown on the video.
+Settings always has "Rate Lingon", and "Send feedback" once the form is set.
+
+## Short "Good to know" instead of a how-to guide (2026-12-14)
+
+The long "How to use Lingon" section in Settings was replaced by five tips the
+screen can't show: turning off SVT/UR's own subtitles, the drag/resize/reset
+gestures, Show subtitles, YouTube auto-caption quality, and that Explain sends
+the subtitle to OpenAI only when used. Buttons explain themselves with
+tooltips. Why: nobody reads a long guide; the privacy note must stay findable.
+
+## Pages look: simple, in the spirit of Are.na (2026-12-14)
+
+The popup, Statistics, Settings and What's new share one look: white, monochrome
+(near-black text, grey secondary text, black for buttons and active states),
+hairline borders, no shadows or gradients, square corners and quiet type.
+Shared base styles live in `src/pages.css`. Red is kept only for errors and
+destructive actions. The subtitle overlay on the video keeps its own style.
+
+## Changelog entries: at most four changes (2026-12-14)
+
+Each version lists at most the four changes users will notice most; a test
+enforces it. Leave out changes new users never see (such as install defaults)
+and small fixes.
+
+## Tell updated users in the overlay, not with a new tab (2026-12-14)
+
+After an update, a one-time "Lingon updated to X · What's new · ×" note
+appears just above the subtitles the next time they show. What's new opens
+`whats-new.html`. Dismissing it in one tab dismisses it everywhere, and
+reading the popup's "What's new" counts too. The toolbar NEW badge is kept.
+What's new (page and popup) shows only the current version, even for someone
+skipping versions (decided 2026-12-15): one short list is read, a history isn't.
+Settings links to the page from its footer.
+
+Why: the badge alone is easy to miss (unpinned icon, lost on browser restart).
+Opening a tab automatically interrupts people who are mid-video. The note
+reaches people where the changes are, and costs one click to dismiss.
+
+## Explain is held back from 2.0 (2026-12-14)
+
+AI explanations are not ready, so 2.0 ships without them. The code and its
+tests stay in the repo; the extension just doesn't load it. A test
+(`src/changelog.test.js`) checks the manifest so it isn't switched on by
+accident; update that test when turning it on.
+
+To turn Explain on in a release:
+1. Add `"subtitle-explanations.js"` back to the content script `js` list in
+   `src/manifest.json`, before `content.js`.
+2. Copy it again in `vite.config.ts`
+   (`copyFileSync("src/subtitle-explanations.js", ...)`).
+3. Add its tip back to "Good to know" in `src/settings.tsx` (the subtitle is
+   sent to OpenAI only when Explain is chosen) and update `README.md`.
+4. Deploy the AI migration and the `explain-subtitle` function first.
+5. Add it to the changelog entry.
+
+## Release history note (checked 2026-12-14)
+
+The Chrome Web Store version 1.8 does **not** include AI explanations: the
+published package has no `subtitle-explanations.js` and no explanation code.
+The git commit "Release v1.8" does include them, so git and the store differ.
+Explain is also held back from 2.0 (see below).
+
+## Recorded from earlier work
+
+These were decided before this log existed and are documented in `README.md`.
+
+- **Subtitle text stays private.** Activity tracking never stores subtitle text,
+  and subtitle text is sent to the server and OpenAI only when the user presses
+  Explain (with `store: false`).
+- **AI explanations are trial-only for now.** 20 new requests per installation
+  per UTC day, plus a shared daily cap of 1,000. Lifetime subtitle licenses do
+  not include AI access; a separate AI subscription is planned.
+- **Anonymous installation identities.** The edge functions run without JWT
+  verification because the extension has no user accounts yet. This means
+  trials can be reset; account-based entitlements are needed for the
+  subscription.

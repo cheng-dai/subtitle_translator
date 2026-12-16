@@ -1,12 +1,17 @@
 import { recordWatchProgress, recordSubtitleReplay } from "./analytics-store.js";
 
 const DEFAULT_TARGET_LANGUAGE = "en";
+// SVT Play and UR Play only publish Swedish subtitle tracks.
+const DEFAULT_SOURCE_LANGUAGE = "sv";
+const YOUTUBE_CAPTION_SCHEME = "youtube-caption:";
 const MAX_CACHE_SIZE = 1000;
 const CACHE_RETAIN_COUNT = 500;
 const DEBUG_LOGS = false;
 const LICENSING_API =
   "https://tuhpfbwxxwwvzctmvxuc.supabase.co/functions/v1";
-const TRIAL_DURATION_MS = 3 * 24 * 60 * 60 * 1000;
+// The trial starts the first time Lingon shows subtitles, not at install, so
+// someone who installs midweek and watches at the weekend gets the whole week.
+const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 const LICENSE_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const tabState = new Map();
@@ -36,12 +41,19 @@ async function ensureLicensingIdentity() {
     "licenseInstallationId",
   ]);
   const updates = {};
-  if (!stored.trialStartedAt) updates.trialStartedAt = Date.now();
   if (!stored.licenseInstallationId) {
     updates.licenseInstallationId = crypto.randomUUID();
   }
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
   return { ...stored, ...updates };
+}
+
+async function startTrialIfNeeded() {
+  const { trialStartedAt } = await chrome.storage.local.get("trialStartedAt");
+  if (trialStartedAt) return trialStartedAt;
+  const startedAt = Date.now();
+  await chrome.storage.local.set({ trialStartedAt: startedAt });
+  return startedAt;
 }
 
 async function validateStoredLicense(force = false) {
@@ -88,14 +100,28 @@ async function getLicenseStatus(forceValidation = false) {
       Date.now() - cached.licenseValidatedAt < LICENSE_CACHE_MS,
     );
   }
-  const trialEndsAt = identity.trialStartedAt + TRIAL_DURATION_MS;
+  const trialStarted = Boolean(identity.trialStartedAt);
+  const trialEndsAt = trialStarted ? identity.trialStartedAt + TRIAL_DURATION_MS : null;
+  const inTrial = !trialStarted || Date.now() < trialEndsAt;
   return {
-    hasAccess: licensed || Date.now() < trialEndsAt,
+    hasAccess: licensed || inTrial,
     licensed,
+    trialStarted,
     trialEndsAt,
-    trialActive: !licensed && Date.now() < trialEndsAt,
+    trialActive: !licensed && inTrial,
     validationError,
   };
+}
+
+// Always the current price, never a remembered one: the popup must never show
+// a different price than checkout charges. Until it arrives the button says "Buy".
+async function getOffer() {
+  const response = await fetch(`${LICENSING_API}/get-offer`);
+  const result = await response.json();
+  if (!response.ok || !result.displayPrice) {
+    throw new Error("Unable to load price");
+  }
+  return result;
 }
 
 async function activateLicense(licenseKey) {
@@ -107,6 +133,141 @@ async function activateLicense(licenseKey) {
   return status;
 }
 
+// After paying, Stripe sends the buyer to the checkout-success page, which
+// shows their license key. Lingon picks the key up from there, so nobody has
+// to copy and paste it. The host permission for the licensing API lets the
+// worker see that tab's URL; no other tabs are visible to it.
+const CHECKOUT_SUCCESS_URL = `${LICENSING_API}/checkout-success`;
+const LICENSE_KEY_PATTERN = /LINGON-(?:[A-F0-9]{4}-){4}[A-F0-9]{4}/;
+const PURCHASE_RETRY_DELAY_MS = 2000;
+const PURCHASE_ATTEMPTS = 5;
+const purchasesInProgress = new Set();
+
+function getCheckoutSessionFromUrl(url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (`${parsed.origin}${parsed.pathname}` !== CHECKOUT_SUCCESS_URL) return null;
+  if (parsed.searchParams.get("cancelled") === "true") return null;
+  const sessionId = parsed.searchParams.get("session_id");
+  return sessionId?.startsWith("cs_") ? sessionId : null;
+}
+
+async function fetchPurchasedLicenseKey(sessionId) {
+  const url = `${CHECKOUT_SUCCESS_URL}?session_id=${encodeURIComponent(sessionId)}&format=json`;
+  for (let attempt = 1; attempt <= PURCHASE_ATTEMPTS; attempt += 1) {
+    const response = await fetch(url);
+    // 202: Stripe hasn't marked the payment paid yet.
+    if (response.status !== 202) {
+      if (!response.ok) return null;
+      // Older versions of the page answer in plain text; the key is in it either way.
+      const body = await response.text();
+      return body.match(LICENSE_KEY_PATTERN)?.[0] ?? null;
+    }
+    if (attempt < PURCHASE_ATTEMPTS) {
+      await new Promise((resolve) => setTimeout(resolve, PURCHASE_RETRY_DELAY_MS));
+    }
+  }
+  return null;
+}
+
+// Swap Stripe's plain-text page for Lingon's own thank-you page, which can
+// show the key with a copy button. Only if the buyer is still on that page.
+async function showPurchaseThanks(tabId) {
+  if (tabId == null) return;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!getCheckoutSessionFromUrl(tab?.url ?? "")) return;
+    await chrome.tabs.update(tabId, { url: chrome.runtime.getURL("purchased.html") });
+  } catch (error) {
+    console.warn("Could not open the thank-you page", error);
+  }
+}
+
+async function activatePurchaseFromUrl(url, tabId = null) {
+  const sessionId = getCheckoutSessionFromUrl(url);
+  if (!sessionId || purchasesInProgress.has(sessionId)) return null;
+  purchasesInProgress.add(sessionId);
+  try {
+    const { licensePurchaseSession } = await chrome.storage.local.get("licensePurchaseSession");
+    if (licensePurchaseSession === sessionId) return null;
+    // A browser that already has a working license keeps it.
+    if ((await getLicenseStatus()).licensed) return null;
+    const licenseKey = await fetchPurchasedLicenseKey(sessionId);
+    if (!licenseKey) return null;
+    const status = await activateLicense(licenseKey);
+    if (status.licensed) {
+      await chrome.storage.local.set({ licensePurchaseSession: sessionId });
+      await showPurchaseThanks(tabId);
+    }
+    return status;
+  } catch (error) {
+    console.warn("Automatic license activation failed", error);
+    return null;
+  } finally {
+    purchasesInProgress.delete(sessionId);
+  }
+}
+
+// YouTube is opt-in: adding it to the install warning would make Chrome turn
+// Lingon off for every existing user until they accepted it. People grant
+// YouTube access from the popup or Settings, and its content scripts are
+// registered only while that access is granted.
+const YOUTUBE_ORIGINS = ["https://www.youtube.com/*"];
+const YOUTUBE_CONTENT_SCRIPTS = [
+  {
+    id: "youtube-bridge",
+    matches: YOUTUBE_ORIGINS,
+    js: ["youtube-bridge.js"],
+    runAt: "document_start",
+    world: "MAIN",
+  },
+  {
+    id: "youtube-overlay",
+    matches: YOUTUBE_ORIGINS,
+    js: ["watch-tracker.js", "content.js"],
+    css: ["content.css"],
+    runAt: "document_end",
+  },
+];
+
+function isYouTubeUrl(url) {
+  try {
+    return new URL(url).hostname === "www.youtube.com";
+  } catch {
+    return false;
+  }
+}
+
+async function syncYouTubeAccess() {
+  try {
+    const granted = await chrome.permissions.contains({ origins: YOUTUBE_ORIGINS });
+    const registered = (await chrome.scripting.getRegisteredContentScripts({
+      ids: YOUTUBE_CONTENT_SCRIPTS.map((script) => script.id),
+    })).map((script) => script.id);
+    // Registering again after an update picks up any change to the list.
+    if (registered.length) {
+      await chrome.scripting.unregisterContentScripts({ ids: registered });
+    }
+    if (granted) await chrome.scripting.registerContentScripts(YOUTUBE_CONTENT_SCRIPTS);
+    return granted;
+  } catch (error) {
+    console.warn("Unable to update YouTube access", error);
+    return false;
+  }
+}
+
+async function handleYouTubeAccessGranted(permissions) {
+  if (!permissions?.origins?.some(isYouTubeUrl)) return;
+  if (!(await syncYouTubeAccess())) return;
+  // The page someone enabled YouTube from needs a reload to load Lingon.
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (tab?.id && isYouTubeUrl(tab.url)) await chrome.tabs.reload(tab.id);
+}
+
 function createEmptyState() {
   return {
     subtitles: [],
@@ -114,7 +275,10 @@ function createEmptyState() {
     videoId: null,
     subtitleUrl: null,
     targetLanguage: null,
+    sourceLanguage: DEFAULT_SOURCE_LANGUAGE,
+    subtitleOptions: [],
     translator: null,
+    translatorLanguages: null,
   };
 }
 
@@ -123,6 +287,7 @@ function getSessionKeys(tabId) {
     videoId: `tab_${tabId}_videoId`,
     subtitleUrl: `tab_${tabId}_subtitleUrl`,
     targetLanguage: `tab_${tabId}_targetLanguage`,
+    sourceLanguage: `tab_${tabId}_sourceLanguage`,
   };
 }
 
@@ -141,11 +306,13 @@ async function getTabState(tabId) {
     keys.videoId,
     keys.subtitleUrl,
     keys.targetLanguage,
+    keys.sourceLanguage,
   ]);
 
   const state = createEmptyState();
   state.videoId = stored[keys.videoId] || null;
   state.subtitleUrl = stored[keys.subtitleUrl] || null;
+  state.sourceLanguage = stored[keys.sourceLanguage] || DEFAULT_SOURCE_LANGUAGE;
   state.targetLanguage =
     stored[keys.targetLanguage] || (await getStoredTargetLanguage());
 
@@ -163,6 +330,7 @@ async function persistTabState(tabId) {
     [keys.videoId]: state.videoId,
     [keys.subtitleUrl]: state.subtitleUrl,
     [keys.targetLanguage]: state.targetLanguage,
+    [keys.sourceLanguage]: state.sourceLanguage,
   });
 }
 
@@ -199,6 +367,13 @@ function getVideoContextFromUrl(url = "") {
         };
       }
     }
+
+    if (hostname === "youtube.com") {
+      const id = getYouTubeVideoIdFromUrl(parsedUrl);
+      if (id) {
+        return { provider: "youtube", providerVideoId: id, videoId: `youtube:${id}` };
+      }
+    }
   } catch (error) {
     debugLog("Unable to parse video URL:", error);
   }
@@ -206,11 +381,21 @@ function getVideoContextFromUrl(url = "") {
   return null;
 }
 
+const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+
+function getYouTubeVideoIdFromUrl(parsedUrl) {
+  const id = parsedUrl.pathname === "/watch"
+    ? parsedUrl.searchParams.get("v")
+    : parsedUrl.pathname.match(/^\/live\/([^/?]+)/)?.[1];
+  return YOUTUBE_VIDEO_ID.test(id || "") ? id : null;
+}
+
 function getVideoContextFromVideoId(videoId) {
   if (typeof videoId !== "string") return null;
-  const match = videoId.match(/^(svt|urplay):(.+)$/);
+  const match = videoId.match(/^(svt|urplay|youtube):(.+)$/);
   if (!match) return null;
   if (match[1] === "urplay" && !/^\d+$/.test(match[2])) return null;
+  if (match[1] === "youtube" && !YOUTUBE_VIDEO_ID.test(match[2])) return null;
 
   return {
     provider: match[1],
@@ -258,12 +443,49 @@ async function getVideoContextForRequest(tabId, sender, request) {
   return context;
 }
 
+// Map caption language tags (YouTube uses some legacy and script-based codes)
+// to tags Chrome's Translator API understands.
+function normalizeLanguageCode(code) {
+  const value = String(code || "").trim().replace(/_/g, "-");
+  if (!value) return DEFAULT_SOURCE_LANGUAGE;
+  const lower = value.toLowerCase();
+  const legacy = { iw: "he", in: "id", ji: "yi", jw: "jv", "zh-cn": "zh", "zh-sg": "zh" };
+  if (legacy[lower]) return legacy[lower];
+  if (lower === "zh-hans" || lower.startsWith("zh-hans-")) return "zh";
+  if (lower === "zh-hant" || lower.startsWith("zh-hant-") || lower === "zh-tw" || lower === "zh-hk") {
+    return "zh-Hant";
+  }
+  return value;
+}
+
+function getBaseLanguage(code) {
+  return normalizeLanguageCode(code).split("-")[0].toLowerCase();
+}
+
+// The original is already in the viewer's language, so there is nothing to translate.
+function isSameLanguage(sourceLanguage, targetLanguage) {
+  const source = normalizeLanguageCode(sourceLanguage).toLowerCase();
+  const target = normalizeLanguageCode(targetLanguage).toLowerCase();
+  if (source === target) return true;
+  // Simplified and Traditional Chinese are different targets.
+  if (getBaseLanguage(source) === "zh") return false;
+  return getBaseLanguage(source) === getBaseLanguage(target);
+}
+
+function getLanguageCandidates(code) {
+  const normalized = normalizeLanguageCode(code);
+  const base = normalized.split("-")[0];
+  return [...new Set([normalized, base])];
+}
+
 async function initTranslator(tabId, targetLanguage = null, forceRecreate = false) {
   const state = await getTabState(tabId);
   const nextLanguage =
     targetLanguage || state.targetLanguage || (await getStoredTargetLanguage());
+  const sourceLanguage = state.sourceLanguage || DEFAULT_SOURCE_LANGUAGE;
+  const languages = `${sourceLanguage}>${nextLanguage}`;
 
-  if (state.translator && state.targetLanguage === nextLanguage && !forceRecreate) {
+  if (state.translator && state.translatorLanguages === languages && !forceRecreate) {
     return true;
   }
 
@@ -272,24 +494,38 @@ async function initTranslator(tabId, targetLanguage = null, forceRecreate = fals
     return false;
   }
 
-  try {
-    state.translator = await Translator.create({
-      sourceLanguage: "sv",
-      targetLanguage: nextLanguage,
-      monitor(monitor) {
-        monitor.addEventListener("downloadprogress", (event) => {
-          debugLog("Translator download progress:", event);
+  state.translator = null;
+  for (const candidateSource of getLanguageCandidates(sourceLanguage)) {
+    for (const candidateTarget of getLanguageCandidates(nextLanguage)) {
+      try {
+        const translator = await Translator.create({
+          sourceLanguage: candidateSource,
+          targetLanguage: candidateTarget,
+          monitor(monitor) {
+            monitor.addEventListener("downloadprogress", (event) => {
+              debugLog("Translator download progress:", event);
+            });
+          },
         });
-      },
-    });
-    state.targetLanguage = nextLanguage;
-    await persistTabState(tabId);
-    return true;
-  } catch (error) {
-    console.error("Error creating translator:", error);
-    state.translator = null;
-    return false;
+        // Switching to a track in another language while the model loaded makes this one stale.
+        if ((state.sourceLanguage || DEFAULT_SOURCE_LANGUAGE) !== sourceLanguage) {
+          translator.destroy?.();
+          return false;
+        }
+        state.translator = translator;
+        state.translatorLanguages = languages;
+        state.targetLanguage = nextLanguage;
+        await persistTabState(tabId);
+        return true;
+      } catch (error) {
+        debugLog("Translator unavailable for", candidateSource, candidateTarget, error);
+      }
+    }
   }
+
+  console.error(`No translation model available for ${sourceLanguage} → ${nextLanguage}`);
+  state.translatorLanguages = null;
+  return false;
 }
 
 function parseWebVTTTime(timeStr) {
@@ -374,6 +610,107 @@ function parseWebVTT(vttContent, timeOffset = 0) {
   return subtitles;
 }
 
+// YouTube "json3" captions. Auto-generated tracks roll: each line stays on
+// screen while the next one appears, so a line ends when the next one starts.
+function parseYouTubeCaptions(body) {
+  if (typeof body !== "string" || !body.trim()) return [];
+  if (body.trimStart().startsWith("WEBVTT")) return parseWebVTT(body);
+
+  let data;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    return [];
+  }
+
+  const cues = [];
+  for (const event of data?.events || []) {
+    if (!Array.isArray(event.segs) || !Number.isFinite(event.tStartMs)) continue;
+    const text = event.segs
+      .map((segment) => segment?.utf8 || "")
+      .join("")
+      .replace(/\u200b/g, "")
+      .split("\n")
+      .map((line) => line.replace(/\s+/g, " ").trim())
+      .filter(Boolean)
+      .join("\n");
+    if (!text) continue;
+    const startTime = event.tStartMs / 1000;
+    const duration = Number.isFinite(event.dDurationMs) ? event.dDurationMs : 0;
+    cues.push({ startTime, endTime: startTime + duration / 1000, text });
+  }
+
+  cues.sort((a, b) => a.startTime - b.startTime);
+  const merged = [];
+  for (const cue of cues) {
+    const previous = merged[merged.length - 1];
+    // Two lines starting together are one caption (e.g. two speakers).
+    if (previous && Math.abs(previous.startTime - cue.startTime) < 0.001) {
+      if (!previous.text.split("\n").includes(cue.text)) previous.text += `\n${cue.text}`;
+      previous.endTime = Math.max(previous.endTime, cue.endTime);
+      continue;
+    }
+    if (previous && previous.endTime > cue.startTime) previous.endTime = cue.startTime;
+    merged.push({ ...cue });
+  }
+  return merged.filter((cue) => cue.endTime > cue.startTime);
+}
+
+function makeYouTubeCaptionUrl(videoId, track) {
+  const params = new URLSearchParams({ v: videoId, lang: track.languageCode });
+  if (track.kind === "asr") params.set("kind", "asr");
+  return `${YOUTUBE_CAPTION_SCHEME}?${params}`;
+}
+
+function parseYouTubeCaptionUrl(subtitleUrl) {
+  if (typeof subtitleUrl !== "string" || !subtitleUrl.startsWith(YOUTUBE_CAPTION_SCHEME)) {
+    return null;
+  }
+  const params = new URLSearchParams(subtitleUrl.slice(YOUTUBE_CAPTION_SCHEME.length));
+  const videoId = params.get("v");
+  const languageCode = params.get("lang");
+  if (!YOUTUBE_VIDEO_ID.test(videoId || "") || !languageCode) return null;
+  return { videoId, languageCode, kind: params.get("kind") === "asr" ? "asr" : "" };
+}
+
+// Prefer human captions in the spoken language (the auto-generated track tells
+// us which language is spoken), then the auto-generated track, then the rest.
+function toYouTubeSubtitleOptions(videoId, tracks) {
+  const spokenLanguage = tracks.find((track) => track.kind === "asr")?.languageCode;
+  const rank = (track) => {
+    if (track.kind !== "asr" && spokenLanguage && getBaseLanguage(track.languageCode) === getBaseLanguage(spokenLanguage)) return 0;
+    if (track.kind === "asr") return 1;
+    return 2;
+  };
+  return tracks
+    .filter((track) => track && typeof track.languageCode === "string")
+    .map((track, index) => ({ track, index }))
+    .sort((a, b) => rank(a.track) - rank(b.track) || a.index - b.index)
+    .map(({ track }) => ({
+      url: makeYouTubeCaptionUrl(videoId, track),
+      label: track.name || track.languageCode,
+      language: track.languageCode,
+      kind: track.kind === "asr" ? "asr" : "",
+    }));
+}
+
+function getSubtitleSourceLanguage(subtitleUrl, subtitleOptions = []) {
+  const youtubeTrack = parseYouTubeCaptionUrl(subtitleUrl);
+  if (youtubeTrack) return youtubeTrack.languageCode;
+  const option = subtitleOptions.find((candidate) => candidate.url === subtitleUrl);
+  return option?.language || DEFAULT_SOURCE_LANGUAGE;
+}
+
+async function sendToTab(tabId, message) {
+  if (tabId == null) return null;
+  try {
+    return await chrome.tabs.sendMessage(tabId, message);
+  } catch (error) {
+    debugLog("Tab did not answer", message.action, error);
+    return null;
+  }
+}
+
 function parseHlsAttributeList(line) {
   const attributes = {};
   const value = line.slice(line.indexOf(":") + 1);
@@ -415,7 +752,16 @@ function parseHlsSubtitleOptions(masterPlaylist, masterUrl) {
     }));
 }
 
-async function fetchSubtitleOptions(videoContext) {
+async function fetchSubtitleOptions(videoContext, tabId) {
+  if (videoContext.provider === "youtube") {
+    // Caption tracks are only visible to the YouTube page itself.
+    const response = await sendToTab(tabId, {
+      action: "getYouTubeCaptionTracks",
+      videoId: videoContext.providerVideoId,
+    });
+    return toYouTubeSubtitleOptions(videoContext.providerVideoId, response?.tracks || []);
+  }
+
   if (videoContext.provider === "urplay") {
     const sourceResponse = await fetch(
       `https://media-api.urplay.se/config-streaming/v1/urplay/sources/${videoContext.providerVideoId}`,
@@ -512,8 +858,17 @@ async function fetchHlsSubtitlePlaylist(playlistUrl, playlistContent) {
     });
 }
 
-async function fetchSubtitle(subtitleUrl) {
+async function fetchSubtitle(subtitleUrl, tabId = null) {
   if (!subtitleUrl) return [];
+
+  const youtubeTrack = parseYouTubeCaptionUrl(subtitleUrl);
+  if (youtubeTrack) {
+    const response = await sendToTab(tabId, {
+      action: "getYouTubeCaptionBody",
+      ...youtubeTrack,
+    });
+    return parseYouTubeCaptions(response?.body);
+  }
 
   try {
     const response = await fetch(subtitleUrl);
@@ -564,6 +919,9 @@ async function translateSubtitleText(tabId, text) {
   }
 
   let state = await getTabState(tabId);
+  if (isSameLanguage(state.sourceLanguage || DEFAULT_SOURCE_LANGUAGE, state.targetLanguage || DEFAULT_TARGET_LANGUAGE)) {
+    return { translatedText: "", cacheable: true };
+  }
   if (!state.translator) {
     const translatorReady = await initTranslator(tabId);
     if (!translatorReady) {
@@ -619,7 +977,7 @@ async function ensureSubtitlesLoaded(tabId) {
     return state;
   }
 
-  state.subtitles = await fetchSubtitle(state.subtitleUrl);
+  state.subtitles = await fetchSubtitle(state.subtitleUrl, tabId);
   await persistTabState(tabId);
   return state;
 }
@@ -643,6 +1001,7 @@ async function getCueForTime(tabId, time) {
     videoId: state.videoId,
     subtitleUrl: state.subtitleUrl,
     targetLanguage: state.targetLanguage,
+    sourceLanguage: state.sourceLanguage || DEFAULT_SOURCE_LANGUAGE,
     cueId: cacheKey,
     startTime: subtitle.startTime,
     endTime: subtitle.endTime,
@@ -686,7 +1045,7 @@ async function getSubtitleForTime(tabId, time) {
   }
 
   await prefetchNextSubtitles(tabId, subtitleIndex, 2);
-  // Translation failure must not repeat Swedish as a fake translation.
+  // Translation failure must not repeat the original as a fake translation.
   return { ...cue, translatedText: result.cacheable ? result.translatedText : "" };
 }
 
@@ -697,7 +1056,9 @@ async function handleFetchSubtitleOptions(tabId, sender, request) {
   }
 
   await updateTabState(tabId, { videoId: videoContext.videoId });
-  return { subtitleOptions: await fetchSubtitleOptions(videoContext) };
+  const subtitleOptions = await fetchSubtitleOptions(videoContext, tabId);
+  await updateTabState(tabId, { subtitleOptions });
+  return { subtitleOptions };
 }
 
 async function handleLoadSubtitle(tabId, sender, request) {
@@ -715,21 +1076,26 @@ async function handleLoadSubtitle(tabId, sender, request) {
   const state = await getTabState(tabId);
   const sourceChanged =
     videoContext.videoId !== state.videoId || subtitleUrl !== state.subtitleUrl;
+  const sourceLanguage = getSubtitleSourceLanguage(subtitleUrl, state.subtitleOptions);
+  const languageChanged = sourceLanguage !== state.sourceLanguage;
 
   await updateTabState(tabId, {
     videoId: videoContext.videoId,
     subtitleUrl,
+    sourceLanguage,
     subtitles: sourceChanged ? [] : state.subtitles,
     cache: sourceChanged ? {} : state.cache,
+    ...(languageChanged ? { translator: null, translatorLanguages: null } : {}),
   });
 
-  const subtitles = await fetchSubtitle(subtitleUrl);
+  const subtitles = await fetchSubtitle(subtitleUrl, tabId);
   await updateTabState(tabId, { subtitles });
 
   if (subtitles.length === 0) {
     return { loaded: false, error: "No subtitles found" };
   }
 
+  await startTrialIfNeeded();
   return { loaded: true, subtitleCount: subtitles.length };
 }
 
@@ -749,7 +1115,9 @@ async function handleVideoFound(tabId, sender, request) {
     });
   }
 
-  return { subtitleOptions: await fetchSubtitleOptions(videoContext) };
+  const subtitleOptions = await fetchSubtitleOptions(videoContext, tabId);
+  await updateTabState(tabId, { subtitleOptions });
+  return { subtitleOptions };
 }
 
 async function handleTargetLanguageChange(tabId, request) {
@@ -762,6 +1130,7 @@ async function handleTargetLanguageChange(tabId, request) {
     cache: {},
     targetLanguage,
     translator: null,
+    translatorLanguages: null,
   });
 
   const translatorReady = await initTranslator(tabId, targetLanguage, true);
@@ -777,8 +1146,10 @@ async function handleTargetLanguageChange(tabId, request) {
 
 async function explainSubtitle(tabId, request) {
   const identity = await ensureLicensingIdentity();
-  if (Date.now() >= identity.trialStartedAt + TRIAL_DURATION_MS) {
-    return { error: "AI explanations are available during the 3-day trial. Your trial has ended." };
+  // Explain needs loaded subtitles, which start the trial; this only covers a race.
+  const trialStartedAt = identity.trialStartedAt || await startTrialIfNeeded();
+  if (Date.now() >= trialStartedAt + TRIAL_DURATION_MS) {
+    return { error: "AI explanations are available during the free trial. Your trial has ended." };
   }
   const cue = Number.isFinite(request.time) ? await getCueForTime(tabId, request.time) : null;
   if (!cue || cue.videoId !== request.videoId || cue.cueId !== request.cueId) {
@@ -791,7 +1162,7 @@ async function explainSubtitle(tabId, request) {
   }
   const payload = {
     originalText: cue.originalText, translatedText: cue.translatedText,
-    selectedText, targetLanguage: cue.targetLanguage,
+    selectedText, targetLanguage: cue.targetLanguage, sourceLanguage: cue.sourceLanguage,
   };
   const cacheKey = JSON.stringify(payload);
   if (explanationCache.has(cacheKey)) return explanationCache.get(cacheKey);
@@ -800,7 +1171,7 @@ async function explainSubtitle(tabId, request) {
     try {
       const response = await fetch(`${LICENSING_API}/explain-subtitle`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...payload, installationId: identity.licenseInstallationId, trialStartedAt: identity.trialStartedAt }),
+        body: JSON.stringify({ ...payload, installationId: identity.licenseInstallationId, trialStartedAt }),
         signal: AbortSignal.timeout(25000),
       });
       const result = await response.json();
@@ -827,6 +1198,9 @@ async function handleRuntimeMessage(request, sender) {
   if (request.action === "getLicenseStatus") {
     return getLicenseStatus(Boolean(request.forceValidation));
   }
+  if (request.action === "openWhatsNew") {
+    return openWhatsNew();
+  }
   if (request.action === "activateLicense") {
     return activateLicense(request.licenseKey || "");
   }
@@ -840,12 +1214,7 @@ async function handleRuntimeMessage(request, sender) {
     return result;
   }
   if (request.action === "getOffer") {
-    const response = await fetch(`${LICENSING_API}/get-offer`);
-    const result = await response.json();
-    if (!response.ok || !result.displayPrice) {
-      throw new Error("Unable to load price");
-    }
-    return result;
+    return getOffer();
   }
 
   if (request.action === "explainSubtitle") {
@@ -901,26 +1270,64 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   return true;
 });
 
+// Opened from the update note in the overlay. Seeing the page counts as reading
+// the popup's "What's new" too, so the badge and the note both go away.
+async function openWhatsNew() {
+  await chrome.tabs.create({ url: chrome.runtime.getURL("whats-new.html") });
+  await chrome.storage.local.set({ showChangelog: false });
+  await chrome.storage.local.remove("updateNotice");
+  await chrome.action.setBadgeText({ text: "" });
+  return { success: true };
+}
+
+// "2.0.1" → "2.0". Patch versions update quietly: no update note, badge or
+// new What's new, so a fix days after a big release doesn't bury its notes.
+function releaseOf(version = "") {
+  return version.split(".").slice(0, 2).join(".");
+}
+
 chrome.runtime.onInstalled.addListener((details) => {
   ensureLicensingIdentity();
+  void syncYouTubeAccess();
   if (details.reason === "install") {
+    chrome.storage.local.remove("updateNotice");
     chrome.storage.local.set({
       showChangelog: false,
       previousVersion: null,
+      // New users should see subtitles on their first video. Updates keep the
+      // existing choice, so users who never toggled stay off.
+      subtitlesEnabled: true,
     });
     return;
   }
 
   if (
     details.reason === "update" &&
-    details.previousVersion !== chrome.runtime.getManifest().version
+    releaseOf(details.previousVersion) !== releaseOf(chrome.runtime.getManifest().version)
   ) {
+    const version = chrome.runtime.getManifest().version;
     chrome.storage.local.set({
       showChangelog: true,
       previousVersion: details.previousVersion,
+      // Shown once in the subtitle overlay the next time subtitles appear, so
+      // people who never open the popup still hear about the update.
+      updateNotice: { version, previousVersion: details.previousVersion },
     });
     chrome.action.setBadgeText({ text: "NEW" });
     chrome.action.setBadgeBackgroundColor({ color: "#2196F3" });
+  }
+});
+
+chrome.permissions.onAdded.addListener((permissions) => {
+  void handleYouTubeAccessGranted(permissions);
+});
+chrome.permissions.onRemoved.addListener(() => {
+  void syncYouTubeAccess();
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.url || changeInfo.status === "complete") {
+    void activatePurchaseFromUrl(changeInfo.url || tab.url || "", tabId);
   }
 });
 
@@ -932,5 +1339,6 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     keys.videoId,
     keys.subtitleUrl,
     keys.targetLanguage,
+    keys.sourceLanguage,
   ]);
 });

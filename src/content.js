@@ -42,6 +42,7 @@ function finishSlowReplay(restoreSpeed = true) {
   const replay = activeSlowReplay;
   if (!replay) return;
   activeSlowReplay = null;
+  setSlowReplayIndicator(false);
   for (const [name, listener] of Object.entries(replay.listeners)) {
     replay.video.removeEventListener(name, listener);
   }
@@ -49,6 +50,12 @@ function finishSlowReplay(restoreSpeed = true) {
   if (restoreSpeed && replay.video.playbackRate === 0.75) {
     replay.video.playbackRate = replay.previousRate;
   }
+}
+
+// The 0.75× button stays yellow for as long as the slow replay runs.
+function setSlowReplayIndicator(active) {
+  const button = currentSubtitleContainer?.querySelector("[data-subtitle-slow-replay]");
+  if (button?.dataset) button.dataset.active = String(active);
 }
 
 function startSlowReplay(video, cue) {
@@ -70,6 +77,7 @@ function startSlowReplay(video, cue) {
     ratechange: () => { if (video.playbackRate !== 0.75) finishSlowReplay(false); },
   };
   activeSlowReplay = replay;
+  setSlowReplayIndicator(true);
   for (const [name, listener] of Object.entries(replay.listeners)) {
     video.addEventListener(name, listener);
   }
@@ -82,7 +90,60 @@ function startSlowReplay(video, cue) {
   return replay;
 }
 
+function isYouTubePage() {
+  return /(^|\.)youtube\.com$/.test(window.location.hostname);
+}
+
+// YouTube pages also contain hover-preview players; captions belong to the main one.
+function getYouTubeMainVideo() {
+  return document.querySelector("#movie_player video.html5-main-video") ||
+    document.querySelector("#movie_player video");
+}
+
+function isYouTubeAdPlaying() {
+  return isYouTubePage() &&
+    Boolean(document.getElementById("movie_player")?.classList.contains("ad-showing"));
+}
+
+// YouTube positions its <video> inside a zero-height wrapper, so anchor the
+// overlay to the player box, which also survives fullscreen and theatre mode.
+function getOverlayParent(video) {
+  if (isYouTubePage()) return video?.closest("#movie_player") || video?.parentElement || null;
+  return video?.parentElement || null;
+}
+
+function setNativeCaptionsHidden(hidden) {
+  if (!isYouTubePage()) return;
+  if (hidden) document.documentElement.dataset.lingonCaptions = "active";
+  else delete document.documentElement.dataset.lingonCaptions;
+}
+
+const YOUTUBE_BRIDGE_SOURCE = "lingon-youtube-bridge";
+
+function requestYouTubeBridge(type, payload, timeoutMs = 25000) {
+  return new Promise((resolve) => {
+    const requestId = crypto.randomUUID();
+    const finish = (result) => {
+      clearTimeout(timer);
+      window.removeEventListener("message", onMessage);
+      resolve(result);
+    };
+    const onMessage = (event) => {
+      if (
+        event.source !== window ||
+        event.data?.source !== YOUTUBE_BRIDGE_SOURCE ||
+        event.data.requestId !== requestId
+      ) return;
+      finish(event.data.result || null);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    window.addEventListener("message", onMessage);
+    window.postMessage({ source: "lingon-content", type, requestId, ...payload }, window.location.origin);
+  });
+}
+
 function getActiveVideoElement() {
+  if (isYouTubePage()) return getYouTubeMainVideo();
   const videos = Array.from(document.querySelectorAll("video"));
   const visibleVideos = videos.filter((video) => {
     const rect = video.getBoundingClientRect();
@@ -99,19 +160,248 @@ function getActiveVideoElement() {
   );
 }
 
-chrome.storage.local.get(["fontScale", "subtitleLayout"], (result) => {
-  if (result.fontScale) {
-    fontScale = result.fontScale;
-  }
-  subtitleLayout = result.subtitleLayout === "side-by-side" ? "side-by-side" : "stacked";
-  updateSubtitleContainerStyles();
-});
+// Display preferences, remembered like a streaming service's CC setting.
+// "Translation hidden" applies everywhere; "overlay hidden" is per site
+// (see docs/decisions.md). Both only change what is shown.
+let translationHidden = false;
+let hiddenOverlaySites = {};
+let restoreButton = null;
+let restoreButtonTimer = null;
+const RESTORE_BUTTON_IDLE_MS = 3000;
+const watchedPlayers = new WeakSet();
+// Set by the background after an update; shown once above the subtitles.
+let updateNotice = null;
+
+function readUpdateNotice(value) {
+  return value && typeof value === "object" && typeof value.version === "string" ? value : null;
+}
+
+function readHiddenSites(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+chrome.storage.local.get(
+  ["fontScale", "subtitleLayout", "subtitleTranslationHidden", "subtitleOverlayHidden", "updateNotice"],
+  (result) => {
+    if (result.fontScale) {
+      fontScale = result.fontScale;
+    }
+    subtitleLayout = result.subtitleLayout === "side-by-side" ? "side-by-side" : "stacked";
+    translationHidden = result.subtitleTranslationHidden === true;
+    hiddenOverlaySites = readHiddenSites(result.subtitleOverlayHidden);
+    updateNotice = readUpdateNotice(result.updateNotice);
+    updateSubtitleContainerStyles();
+    applySubtitleVisibility();
+  },
+);
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local" || !changes.subtitleLayout) return;
-  subtitleLayout = changes.subtitleLayout.newValue === "side-by-side" ? "side-by-side" : "stacked";
-  updateSubtitleContainerStyles();
+  if (area !== "local") return;
+  if (changes.subtitleLayout) {
+    subtitleLayout = changes.subtitleLayout.newValue === "side-by-side" ? "side-by-side" : "stacked";
+    updateSubtitleContainerStyles();
+  }
+  // Dismissed in one tab (or read in the popup): gone from every tab.
+  if (changes.updateNotice) {
+    updateNotice = readUpdateNotice(changes.updateNotice.newValue);
+    if (currentSubtitleContainer) renderUpdateNotice(currentSubtitleContainer);
+  }
+  // Keeps other tabs in step with a change made in one of them.
+  if (changes.subtitleTranslationHidden || changes.subtitleOverlayHidden) {
+    const wasShowingTranslation = isTranslationShown();
+    if (changes.subtitleTranslationHidden) {
+      translationHidden = changes.subtitleTranslationHidden.newValue === true;
+    }
+    if (changes.subtitleOverlayHidden) {
+      hiddenOverlaySites = readHiddenSites(changes.subtitleOverlayHidden.newValue);
+    }
+    applySubtitleVisibility();
+    if (!wasShowingTranslation && isTranslationShown()) loadTranslationForActiveCue();
+  }
 });
+
+// A small note above the subtitles after an update: "Lingon updated to X ·
+// What's new · ×". Either button ends it everywhere.
+function renderUpdateNotice(container) {
+  const existing = container.querySelector("[data-lingon-update-notice]");
+  if (!updateNotice) {
+    existing?.remove();
+    return;
+  }
+  if (existing) return;
+
+  const note = document.createElement("div");
+  note.dataset.lingonUpdateNotice = "true";
+  note.setAttribute("role", "status");
+  // Clicks on the note must not drag the overlay or reach the player.
+  for (const eventName of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "keydown", "keyup"]) {
+    note.addEventListener(eventName, (event) => event.stopPropagation());
+  }
+
+  const text = document.createElement("span");
+  text.textContent = `Lingon updated to ${updateNotice.version}`;
+  note.appendChild(text);
+
+  const open = document.createElement("button");
+  open.type = "button";
+  open.dataset.updateNoticeOpen = "true";
+  open.textContent = "What's new";
+  open.addEventListener("click", (event) => {
+    event.stopPropagation();
+    dismissUpdateNotice();
+    safeSendMessage({ action: "openWhatsNew" });
+  });
+  note.appendChild(open);
+
+  const close = document.createElement("button");
+  close.type = "button";
+  close.dataset.updateNoticeClose = "true";
+  close.textContent = "×";
+  close.title = "Dismiss";
+  close.setAttribute("aria-label", "Dismiss update note");
+  close.addEventListener("click", (event) => {
+    event.stopPropagation();
+    dismissUpdateNotice();
+  });
+  note.appendChild(close);
+
+  container.appendChild(note);
+}
+
+function dismissUpdateNotice() {
+  updateNotice = null;
+  if (currentSubtitleContainer) renderUpdateNotice(currentSubtitleContainer);
+  chrome.storage.local.remove("updateNotice");
+}
+
+function getSiteKey() {
+  const host = String(window.location.hostname || "").replace(/^www\./, "");
+  if (/(^|\.)svtplay\.se$/.test(host)) return "svt";
+  if (/(^|\.)urplay\.se$/.test(host)) return "urplay";
+  if (/(^|\.)youtube\.com$/.test(host)) return "youtube";
+  return host;
+}
+
+function isOverlayHiddenHere() {
+  return hiddenOverlaySites[getSiteKey()] === true;
+}
+
+// Translations are only requested while someone can see them.
+function isTranslationShown() {
+  return !translationHidden && !isOverlayHiddenHere();
+}
+
+function applySubtitleVisibility() {
+  const container = currentSubtitleContainer || document.getElementById("svt-english-subtitles");
+  const overlayHidden = isOverlayHiddenHere();
+  if (container) {
+    container.dataset.translationHidden = String(translationHidden);
+    container.dataset.userHidden = String(overlayHidden);
+    const toggle = container.querySelector("[data-subtitle-translation-toggle]");
+    if (toggle) {
+      // One icon with an on/off state; the tooltip says what a click will do.
+      toggle.setAttribute("aria-pressed", String(!translationHidden));
+      toggle.title = translationHidden ? "Show translation" : "Hide translation";
+    }
+  }
+  updateRestoreButton(Boolean(container) && overlayHidden);
+}
+
+function setTranslationHidden(hidden) {
+  const wasShowingTranslation = isTranslationShown();
+  translationHidden = hidden;
+  applySubtitleVisibility();
+  if (!wasShowingTranslation && isTranslationShown()) loadTranslationForActiveCue();
+  chrome.storage.local.set({ subtitleTranslationHidden: hidden });
+}
+
+function setOverlayHiddenHere(hidden) {
+  const site = getSiteKey();
+  const wasShowingTranslation = isTranslationShown();
+  hiddenOverlaySites = { ...hiddenOverlaySites, [site]: hidden };
+  applySubtitleVisibility();
+  if (!wasShowingTranslation && isTranslationShown()) loadTranslationForActiveCue();
+  // Merge with the stored value so another tab's change for another site survives.
+  chrome.storage.local.get(["subtitleOverlayHidden"], (stored) => {
+    chrome.storage.local.set({
+      subtitleOverlayHidden: { ...readHiddenSites(stored?.subtitleOverlayHidden), [site]: hidden },
+    });
+  });
+}
+
+// The original line kept updating while the translation was hidden; fetch the
+// translation for the line on screen without clearing it first.
+async function loadTranslationForActiveCue() {
+  const video = currentVideo;
+  const container = currentSubtitleContainer;
+  const cue = activeSubtitleCue;
+  if (!video || !container) return;
+  if (!cue) {
+    handleTimeUpdate(video, container);
+    return;
+  }
+  try {
+    const translated = await safeSendMessage({ action: "getCurrentSubtitle", time: video.currentTime });
+    if (
+      activeSubtitleCue === cue && container === currentSubtitleContainer &&
+      isTranslationShown() && translated?.cueId === cue.cueId
+    ) {
+      setBilingualSubtitleText(container, translated);
+      ensureSubtitleIsInsideVideo(video, container);
+    }
+  } catch (error) {
+    console.warn("Unable to load the translation:", error);
+  }
+}
+
+function createRestoreButton() {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.id = "lingon-show-subtitles";
+  button.textContent = "Show subtitles";
+  button.title = "Show Lingon subtitles";
+  for (const eventName of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "keydown", "keyup"]) {
+    button.addEventListener(eventName, (event) => event.stopPropagation());
+  }
+  button.addEventListener("click", () => {
+    setOverlayHiddenHere(false);
+    currentSubtitleContainer?.querySelector("[data-subtitle-hide]")?.focus?.();
+  });
+  return button;
+}
+
+function wakeRestoreButton() {
+  if (!restoreButton?.isConnected) return;
+  restoreButton.dataset.idle = "false";
+  clearTimeout(restoreButtonTimer);
+  restoreButtonTimer = setTimeout(() => {
+    if (restoreButton) restoreButton.dataset.idle = "true";
+  }, RESTORE_BUTTON_IDLE_MS);
+}
+
+// Show the restore button whenever the viewer moves over or taps the player,
+// the same moments the player's own controls appear.
+function watchPlayerActivity(player) {
+  if (watchedPlayers.has(player)) return;
+  watchedPlayers.add(player);
+  for (const eventName of ["pointermove", "pointerdown"]) {
+    player.addEventListener(eventName, wakeRestoreButton, { passive: true });
+  }
+}
+
+function updateRestoreButton(visible) {
+  const player = visible ? getOverlayParent(currentVideo) : null;
+  if (!player) {
+    clearTimeout(restoreButtonTimer);
+    restoreButton?.remove();
+    return;
+  }
+  restoreButton ||= createRestoreButton();
+  const wasShown = restoreButton.isConnected;
+  if (restoreButton.parentElement !== player) player.appendChild(restoreButton);
+  watchPlayerActivity(player);
+  if (!wasShown) wakeRestoreButton();
+}
 
 function applySubtitleLayout(video, container) {
   const videoWidth = video.getBoundingClientRect().width;
@@ -124,9 +414,11 @@ function applySubtitleLayout(video, container) {
   // Preserve a comfortable text width when this preference falls back to
   // stacked; auto width otherwise shrink-wraps a narrow player too tightly.
   const usePlayerWidth = subtitleLayout === "side-by-side" && width > 0;
-  container.style.width = usePlayerWidth ? `${width}px` : "";
+  // A fixed width, not one that shrink-wraps each line: the box (and every
+  // control on it) stays put as subtitles change. Text is centred inside.
+  container.style.width = usePlayerWidth ? `${width}px` : maxWidth;
   container.style.maxWidth = usePlayerWidth ? `${width}px` : maxWidth;
-  container.style.boxSizing = usePlayerWidth ? "border-box" : "";
+  container.style.boxSizing = "border-box";
 }
 
 function observeSubtitleVideoSize(video) {
@@ -173,6 +465,13 @@ function getVideoIdFromUrl(url) {
           : null;
       }
     }
+
+    if (hostname === "youtube.com") {
+      const id = parsedUrl.pathname === "/watch"
+        ? parsedUrl.searchParams.get("v")
+        : parsedUrl.pathname.match(/^\/live\/([^/?]+)/)?.[1];
+      return /^[A-Za-z0-9_-]{11}$/.test(id || "") ? `youtube:${id}` : null;
+    }
   } catch (error) {
     console.warn("Unable to parse video URL:", error);
   }
@@ -196,6 +495,19 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         sendResponse({ videoDetected: false });
         return true;
       }
+    }
+    if (request.action === "getYouTubeCaptionTracks") {
+      requestYouTubeBridge("getCaptionTracks", { videoId: request.videoId })
+        .then((result) => sendResponse({ tracks: result?.tracks || [] }));
+      return true;
+    }
+    if (request.action === "getYouTubeCaptionBody") {
+      requestYouTubeBridge("getCaptionBody", {
+        videoId: request.videoId,
+        languageCode: request.languageCode,
+        kind: request.kind,
+      }).then((result) => sendResponse({ body: result?.body || null }));
+      return true;
     }
     if (request.action === "getVideoContext") {
       sendResponse({
@@ -491,7 +803,28 @@ async function safeSendMessage(message) {
   });
 }
 
-function makeFontSizeResizable(container, handle) {
+// Follow the mouse for a drag or resize until the button is released.
+// Listen on window in the capture phase: the release often lands on subtitle
+// words or buttons, which stop mouseup from bubbling (to protect selection and
+// keep clicks from the player), so a document listener could miss it and leave
+// the overlay following the pointer. Losing focus also ends the gesture.
+function startTrackingPointer(onMove, onEnd) {
+  window.addEventListener("mousemove", onMove, true);
+  window.addEventListener("mouseup", onEnd, true);
+  window.addEventListener("blur", onEnd);
+}
+
+function stopTrackingPointer(onMove, onEnd) {
+  window.removeEventListener("mousemove", onMove, true);
+  window.removeEventListener("mouseup", onEnd, true);
+  window.removeEventListener("blur", onEnd);
+}
+
+function makeFontSizeResizable(container, handle, corner = "bottom-right") {
+  // Which way is "outward" for this corner: right/down for bottom-right,
+  // left/up for top-left, and so on.
+  const outwardX = corner.endsWith("left") ? -1 : 1;
+  const outwardY = corner.startsWith("top") ? -1 : 1;
   handle.addEventListener("mousedown", (event) => {
     if (event.button !== 0) return;
 
@@ -499,34 +832,53 @@ function makeFontSizeResizable(container, handle) {
     const startX = event.clientX;
     const startY = event.clientY;
     const startScale = fontScale;
+    let lastFittingScale = fontScale;
 
     const handleResize = (moveEvent) => {
-      const horizontalDelta = moveEvent.clientX - startX;
-      const verticalDelta = moveEvent.clientY - startY;
+      // The release was missed (outside the window, say): stop, don't follow.
+      if (moveEvent.buttons === 0) {
+        finishResize();
+        return;
+      }
+      const horizontalDelta = (moveEvent.clientX - startX) * outwardX;
+      const verticalDelta = (moveEvent.clientY - startY) * outwardY;
       const diagonalDelta = (horizontalDelta + verticalDelta) / 2;
-      fontScale = Math.min(
-        3,
-        Math.max(0.5, startScale + diagonalDelta / 100)
-      );
-
-      const { fontSize } = getResponsiveSubtitleStyles(fontScale);
-      container.style.fontSize = `${fontSize}px`;
+      // About 600px of movement covers the whole range, so small hand
+      // movements make small changes.
+      const nextScale = Math.min(3, Math.max(0.5, startScale + diagonalDelta / 250));
+      const applyScale = (scale) => {
+        fontScale = scale;
+        container.style.fontSize = `${getResponsiveSubtitleStyles(scale).fontSize}px`;
+      };
+      applyScale(nextScale);
       const video = getActiveVideoElement();
-      if (video) ensureSubtitleIsInsideVideo(video, container);
+      if (video) {
+        // Stop growing once the subtitles would no longer fit in the player;
+        // after a fast move, settle on the largest size that still fits.
+        const playerHeight = video.getBoundingClientRect().height;
+        const fits = () => playerHeight <= 0 ||
+          container.getBoundingClientRect().height <= playerHeight - OVERLAY_TOP_ROOM;
+        if (nextScale > lastFittingScale && !fits()) {
+          let scale = nextScale;
+          while (scale - 0.05 > lastFittingScale && !fits()) applyScale(scale -= 0.05);
+          if (!fits()) applyScale(lastFittingScale);
+        }
+        lastFittingScale = fontScale;
+        ensureSubtitleIsInsideVideo(video, container);
+      }
       moveEvent.preventDefault();
     };
 
     const finishResize = (upEvent) => {
+      if (!isResizingSubtitle) return;
       isResizingSubtitle = false;
       fontScale = Math.round(fontScale * 100) / 100;
       chrome.storage.local.set({ fontScale });
-      document.removeEventListener("mousemove", handleResize);
-      document.removeEventListener("mouseup", finishResize);
-      upEvent.preventDefault();
+      stopTrackingPointer(handleResize, finishResize);
+      upEvent?.preventDefault?.();
     };
 
-    document.addEventListener("mousemove", handleResize);
-    document.addEventListener("mouseup", finishResize);
+    startTrackingPointer(handleResize, finishResize);
     event.preventDefault();
     event.stopPropagation();
   });
@@ -539,7 +891,7 @@ function createReplayAnalytics(video, cue) {
     eventId: crypto.randomUUID(),
     videoId: cue.videoId,
     title: (document.querySelector('meta[property="og:title"]')?.getAttribute("content") || document.title || "")
-      .replace(/\s*[|–-]\s*(SVT Play|UR Play)\s*$/i, "").trim(),
+      .replace(/\s*[|–-]\s*(SVT Play|UR Play|YouTube)\s*$/i, "").trim(),
     url: window.location.href,
     durationSeconds: Number.isFinite(video.duration) ? video.duration : 0,
     positionSeconds: cue.startTime,
@@ -622,36 +974,63 @@ function ensureSubtitleContent(container) {
   const replayStatus = container.querySelector("[data-subtitle-replay-status]");
   const previousButton = container.querySelector("[data-subtitle-previous]");
   const nextButton = container.querySelector("[data-subtitle-next]");
+  const translationToggle = container.querySelector("[data-subtitle-translation-toggle]");
+  const hideButton = container.querySelector("[data-subtitle-hide]");
 
-  if (!originalElement || !textElement || !resizeHandle || !replayButton || !slowButton || !replayStatus || !previousButton || !nextButton || !container.querySelector("[data-subtitle-text-pair]")) {
+  if (!originalElement || !textElement || !resizeHandle || !replayButton || !slowButton || !replayStatus || !previousButton || !nextButton || !translationToggle || !hideButton || !container.querySelector("[data-subtitle-text-pair]")) {
     clearReplayFeedback(container);
     container.replaceChildren();
 
     const textPair = document.createElement("div");
     textPair.dataset.subtitleTextPair = "true";
     // Keep native selection, including touch selection and double-clicking words,
-    // from starting a block drag or triggering the underlying player.
+    // from starting a block drag or triggering the underlying player. Only the
+    // words count: blank space beside a short line stays the drag area.
     for (const eventName of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "selectstart"]) {
-      textPair.addEventListener(eventName, (event) => event.stopPropagation());
+      textPair.addEventListener(eventName, (event) => {
+        const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
+        if (target?.closest?.("[data-original-subtitle-text], [data-translated-subtitle-text]")) {
+          event.stopPropagation();
+        }
+      });
     }
     container.appendChild(textPair);
 
-    originalElement = document.createElement("span");
+    // Each line is a row holding an inline run of text, so the text cursor and
+    // selection cover the words, not the whole width of the overlay.
+    const makeLine = (kind) => {
+      const row = document.createElement("div");
+      row.dataset.subtitleLine = kind;
+      textPair.appendChild(row);
+      const text = document.createElement("span");
+      text.dir = "auto";
+      row.appendChild(text);
+      return text;
+    };
+    originalElement = makeLine("original");
     originalElement.dataset.originalSubtitleText = "true";
-    originalElement.lang = "sv";
-    originalElement.dir = "auto";
-    textPair.appendChild(originalElement);
+    originalElement.lang = "";
 
-    textElement = document.createElement("span");
+    textElement = makeLine("translation");
     textElement.dataset.translatedSubtitleText = "true";
-    textElement.dir = "auto";
-    textPair.appendChild(textElement);
 
     const controls = document.createElement("div");
     controls.dataset.subtitleControls = "true";
     controls.setAttribute("role", "group");
     controls.setAttribute("aria-label", "Subtitle controls");
-    for (const direction of ["previous", "next"]) {
+    // Left: move between sentences and repeat one (‹ Replay ›).
+    // Right: slow replay, display options and Explain.
+    const navigation = document.createElement("div");
+    navigation.dataset.subtitleNavigation = "true";
+    const tools = document.createElement("div");
+    tools.dataset.subtitleTools = "true";
+    // Button interactions must not drag the block or reach player shortcuts.
+    const keepFromPlayer = (button) => {
+      for (const eventName of ["pointerdown", "pointerup", "mousedown", "mouseup", "dblclick", "keydown", "keyup"]) {
+        button.addEventListener(eventName, (event) => event.stopPropagation());
+      }
+    };
+    const makeNavigationButton = (direction) => {
       const button = document.createElement("button");
       button.type = "button";
       button.dataset[direction === "previous" ? "subtitlePrevious" : "subtitleNext"] = "true";
@@ -659,9 +1038,7 @@ function ensureSubtitleContent(container) {
       button.title = direction === "previous" ? "Previous subtitle" : "Next subtitle";
       button.setAttribute("aria-label", button.title);
       button.disabled = true;
-      for (const eventName of ["pointerdown", "pointerup", "mousedown", "mouseup", "dblclick", "keydown", "keyup"]) {
-        button.addEventListener(eventName, (event) => event.stopPropagation());
-      }
+      keepFromPlayer(button);
       button.addEventListener("click", async (event) => {
         event.stopPropagation();
         const success = await navigateSubtitle(container, direction);
@@ -669,21 +1046,19 @@ function ensureSubtitleContent(container) {
           ? (direction === "previous" ? "Previous subtitle" : "Next subtitle")
           : "Subtitle navigation unavailable. Try the player’s playback controls.";
       });
-      controls.appendChild(button);
-    }
-    for (const slow of [false, true]) {
+      return button;
+    };
+    const makeReplayButton = (slow) => {
       const button = document.createElement("button");
       button.type = "button";
       button.dataset[slow ? "subtitleSlowReplay" : "subtitleReplay"] = "true";
-      button.textContent = slow ? "Replay 0.75x" : "↺ Replay";
-      const title = slow ? "Replay at 0.75× speed" : "";
+      // Icons only; tooltips and screen-reader labels name the action.
+      button.textContent = slow ? "↺ 0.75×" : "↺";
+      const title = slow ? "Replay at 0.75× speed" : "Replay current subtitle";
       button.title = title;
       button.setAttribute("aria-label", slow ? "Replay current subtitle slowly at 0.75× speed" : "Replay current subtitle");
       button.disabled = true;
-      // Button interactions must not drag the block or reach player shortcuts.
-      for (const eventName of ["pointerdown", "pointerup", "mousedown", "mouseup", "dblclick", "keydown", "keyup"]) {
-        button.addEventListener(eventName, (event) => event.stopPropagation());
-      }
+      keepFromPlayer(button);
       button.addEventListener("click", async (event) => {
         event.stopPropagation();
         clearReplayFeedback(container);
@@ -696,15 +1071,41 @@ function ensureSubtitleContent(container) {
         if (replayed) clearReplayFeedback(container);
         else showReplayFeedback(container, "Replay unavailable");
       });
-      controls.appendChild(button);
-    }
+      return button;
+    };
+    navigation.appendChild(makeNavigationButton("previous"));
+    navigation.appendChild(makeReplayButton(false));
+    navigation.appendChild(makeNavigationButton("next"));
+    // Replaying slowly belongs with the other replay controls, on the left.
+    const playback = document.createElement("div");
+    playback.dataset.subtitlePlayback = "true";
+    playback.appendChild(navigation);
+    playback.appendChild(makeReplayButton(true));
+
+    const translationButton = document.createElement("button");
+    translationButton.type = "button";
+    translationButton.dataset.subtitleTranslationToggle = "true";
+    translationButton.textContent = "文A";
+    translationButton.setAttribute("aria-label", "Translation");
+    translationButton.setAttribute("aria-pressed", String(!translationHidden));
+    translationButton.title = translationHidden ? "Show translation" : "Hide translation";
+    keepFromPlayer(translationButton);
+    translationButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      setTranslationHidden(!translationHidden);
+    });
+
     const status = document.createElement("span");
     status.dataset.subtitleReplayStatus = "true";
     status.setAttribute("role", "status");
     status.setAttribute("aria-live", "polite");
     status.setAttribute("aria-atomic", "true");
+    controls.appendChild(playback);
+    controls.appendChild(tools);
     controls.appendChild(status);
     container.appendChild(controls);
+    container.dataset.translationHidden = String(translationHidden);
+    container.dataset.userHidden = String(isOverlayHiddenHere());
 
     if (!container.dataset.replayTouchReady) {
       container.dataset.replayTouchReady = "true";
@@ -727,18 +1128,46 @@ function ensureSubtitleContent(container) {
       container.addEventListener("click", (event) => event.stopPropagation());
     }
 
-    resizeHandle = document.createElement("div");
-    resizeHandle.dataset.subtitleResizeHandle = "true";
-    resizeHandle.className = "subtitle-resize-handle";
-    resizeHandle.title = "Drag to resize subtitle text";
-    resizeHandle.setAttribute("aria-label", "Resize subtitles");
-    container.appendChild(resizeHandle);
-    makeFontSizeResizable(container, resizeHandle);
+    // A handle in every corner; dragging any of them outward enlarges the text.
+    for (const corner of ["bottom-right", "bottom-left", "top-right", "top-left"]) {
+      const handle = document.createElement("div");
+      handle.dataset.subtitleResizeHandle = corner;
+      handle.className = "subtitle-resize-handle";
+      handle.title = "Drag to resize subtitle text";
+      handle.setAttribute("aria-label", "Resize subtitles");
+      container.appendChild(handle);
+      makeFontSizeResizable(container, handle, corner);
+      resizeHandle ??= handle;
+    }
     globalThis.LingonExplanations?.attach(container, {
       getCue: () => container === currentSubtitleContainer ? activeSubtitleCue : null,
       getVideo: () => currentVideo,
       request: safeSendMessage,
     });
+    // Explain attaches to the control row; keep it in the right-hand group.
+    const explainButton = controls.querySelector("[data-subtitle-explain]");
+    if (explainButton) tools.appendChild(explainButton);
+
+    const minimize = document.createElement("button");
+    minimize.type = "button";
+    minimize.dataset.subtitleHide = "true";
+    minimize.textContent = "−";
+    minimize.title = "Hide subtitles";
+    minimize.setAttribute("aria-label", "Hide subtitles");
+    keepFromPlayer(minimize);
+    minimize.addEventListener("click", (event) => {
+      event.stopPropagation();
+      setOverlayHiddenHere(true);
+      // Keep keyboard users next to the control that brings subtitles back.
+      restoreButton?.focus?.();
+    });
+    // The display controls (translation on/off, hide) share the overlay's
+    // top-right corner, matching "Show subtitles" in the player's corner.
+    const corner = document.createElement("div");
+    corner.dataset.subtitleCorner = "true";
+    corner.appendChild(translationButton);
+    corner.appendChild(minimize);
+    container.appendChild(corner);
   }
 
   return textElement;
@@ -758,16 +1187,18 @@ function setTranslatedSubtitleText(container, text) {
 
 function setBilingualSubtitleText(container, cue) {
   const translated = ensureSubtitleContent(container);
+  renderUpdateNotice(container);
   globalThis.LingonExplanations?.update(container, cue);
   const original = container.querySelector("[data-original-subtitle-text]");
   // Preserve selected text nodes when the same cue receives its translation.
   if (original.textContent !== cue.originalText) original.textContent = cue.originalText;
+  original.lang = cue.sourceLanguage || "sv";
   const translation = cue.translatedText || "";
   if (translated.textContent !== translation) translated.textContent = translation;
   translated.lang = cue.targetLanguage || "en";
   const replayButton = container.querySelector("[data-subtitle-replay]");
   replayButton.disabled = false;
-  replayButton.title = "";
+  replayButton.title = "Replay current subtitle";
   const slowButton = container.querySelector("[data-subtitle-slow-replay]");
   slowButton.disabled = false;
   slowButton.title = "Replay at 0.75× speed";
@@ -779,17 +1210,25 @@ function setBilingualSubtitleText(container, cue) {
   nextButton.title = nextButton.disabled ? "No next subtitle" : "Next subtitle";
 }
 
+// Space kept free above the overlay inside the player, where 文A and − sit;
+// without it they are cut off when the overlay is at the top (YouTube clips).
+const OVERLAY_TOP_ROOM = 32;
+
 function ensureSubtitleIsInsideVideo(video, subtitleContainer) {
   applySubtitleLayout(video, subtitleContainer);
   subtitleContainer.style.left = "50%";
   subtitleContainer.style.transform = "translateX(-50%)";
   const videoRect = video.getBoundingClientRect();
   const subtitleRect = subtitleContainer.getBoundingClientRect();
-  // Keep both lines inside the video when text wraps or the player resizes.
-  if (subtitleRect.top < videoRect.top || subtitleRect.bottom > videoRect.bottom) {
+  // A hidden overlay measures 0×0; moving it then would misplace it once shown.
+  if (subtitleRect.width === 0 && subtitleRect.height === 0) return;
+  // Keep both lines inside the video when text wraps or the player resizes,
+  // with room above for the corner buttons when the player is tall enough.
+  const topRoom = Math.min(OVERLAY_TOP_ROOM, Math.max(0, videoRect.height - subtitleRect.height));
+  if (subtitleRect.top < videoRect.top + topRoom || subtitleRect.bottom > videoRect.bottom) {
     const bottom = Math.max(0, Math.min(
       videoRect.bottom - subtitleRect.bottom,
-      videoRect.height - subtitleRect.height,
+      videoRect.height - subtitleRect.height - topRoom,
     ));
     subtitleContainer.style.top = "auto";
     subtitleContainer.style.bottom = `${bottom}px`;
@@ -800,6 +1239,13 @@ function ensureSubtitleIsInsideVideo(video, subtitleContainer) {
 function handleTimeUpdate(video, subtitleContainer) {
   const currentTime = video.currentTime;
   const videoId = getVideoIdFromUrl(window.location.href);
+  // YouTube plays ads in the same <video>, on their own timeline.
+  if (isYouTubeAdPlaying()) {
+    subtitleRequestVersion += 1;
+    activeSubtitleCue = null;
+    if (!isDragging && !isResizingSubtitle) subtitleContainer.style.display = "none";
+    return;
+  }
   if (
     activeSubtitleCue?.videoId === videoId &&
     currentTime >= activeSubtitleCue.startTime &&
@@ -837,6 +1283,8 @@ function handleTimeUpdate(video, subtitleContainer) {
         subtitleContainer.style.display = "block";
         setBilingualSubtitleText(subtitleContainer, response);
         ensureSubtitleIsInsideVideo(video, subtitleContainer);
+        // Hidden translations are not fetched; they load when shown again.
+        if (!isTranslationShown()) return;
         // Also request cached cues so the background can prefetch the next ones.
         const translated = await safeSendMessage({
           action: "getCurrentSubtitle",
@@ -902,7 +1350,7 @@ async function initializeSubtitleSystem(subtitleUrl = null) {
       document.getElementById("svt-english-subtitles") ||
       currentSubtitleContainer;
     if (existingContainer) {
-      const videoParent = video.parentElement;
+      const videoParent = getOverlayParent(video);
       if (!videoParent) return false;
 
       // UR Play may replace or reparent its player when fullscreen changes.
@@ -923,6 +1371,7 @@ async function initializeSubtitleSystem(subtitleUrl = null) {
       timeUpdateHandler = () => handleTimeUpdate(video, existingContainer);
       video.addEventListener("timeupdate", timeUpdateHandler);
       ensureSubtitleIsInsideVideo(video, existingContainer);
+      applySubtitleVisibility();
 
       return true;
     }
@@ -965,13 +1414,17 @@ async function initializeSubtitleSystem(subtitleUrl = null) {
 
       // Only initialize container if subtitles are available
       const subtitleContainer = await initSubtitleContainer();
+      const overlayParent = getOverlayParent(video);
+      if (!overlayParent) return false;
 
-      video.parentElement.appendChild(subtitleContainer);
+      overlayParent.appendChild(subtitleContainer);
+      setNativeCaptionsHidden(true);
 
       // Store references
       currentVideo = video;
       currentSubtitleContainer = subtitleContainer;
       observeSubtitleVideoSize(video);
+      applySubtitleVisibility();
 
       // Create and store the time update handler
       timeUpdateHandler = () => handleTimeUpdate(video, subtitleContainer);
@@ -1092,6 +1545,8 @@ function resetSubtitleSystem() {
   currentVideo = null;
   currentSubtitleContainer = null;
   timeUpdateHandler = null;
+  setNativeCaptionsHidden(false);
+  updateRestoreButton(false);
 
   // Remove existing subtitle container
   const existingContainer = document.getElementById("svt-english-subtitles");
@@ -1109,6 +1564,11 @@ async function loadSubtitlePosition() {
     console.error("Error loading subtitle position:", error);
     return null;
   }
+}
+
+// YouTube's control bar is taller, so start above it there.
+function getDefaultSubtitleBottom() {
+  return isYouTubePage() ? "64px" : "20px";
 }
 
 // Keep subtitles horizontally centered; dragging adjusts only their height.
@@ -1158,7 +1618,7 @@ function makeDraggable(container) {
     // Reset to default center position
     container.style.left = "50%";
     container.style.top = "auto";
-    container.style.bottom = "20px";
+    container.style.bottom = getDefaultSubtitleBottom();
     container.style.transform = "translateX(-50%)";
 
     // Show feedback
@@ -1186,13 +1646,16 @@ function makeDraggable(container) {
     e.preventDefault();
     e.stopPropagation();
 
-    // Add global mouse event listeners
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
+    startTrackingPointer(handleMouseMove, handleMouseUp);
   });
 
   function handleMouseMove(e) {
     if (!isDragging) return;
+    // The release was missed (outside the window, say): stop, don't follow.
+    if (e.buttons === 0) {
+      handleMouseUp();
+      return;
+    }
 
     const video = getActiveVideoElement();
     if (!video) return;
@@ -1201,7 +1664,9 @@ function makeDraggable(container) {
     const containerRect = container.getBoundingClientRect();
 
     const maxY = Math.max(0, videoRect.height - containerRect.height);
-    const newY = Math.max(0, Math.min(e.clientY - dragOffsetY - videoRect.top, maxY));
+    // Leave room above for the corner buttons (文A, −).
+    const minY = Math.min(OVERLAY_TOP_ROOM, maxY);
+    const newY = Math.max(minY, Math.min(e.clientY - dragOffsetY - videoRect.top, maxY));
     const bottom = maxY - newY;
 
     container.style.left = "50%";
@@ -1230,9 +1695,7 @@ function makeDraggable(container) {
       saveSubtitlePosition(bottomPercent);
     }
 
-    // Remove global event listeners
-    document.removeEventListener("mousemove", handleMouseMove);
-    document.removeEventListener("mouseup", handleMouseUp);
+    stopTrackingPointer(handleMouseMove, handleMouseUp);
 
     // Reset visual state after a delay if not hovering
     setTimeout(() => {
@@ -1242,7 +1705,7 @@ function makeDraggable(container) {
       }
     }, 300);
 
-    e.preventDefault();
+    e?.preventDefault?.();
   }
 }
 
@@ -1326,7 +1789,7 @@ async function initSubtitleContainer() {
     console.log("using default centered position");
     container.style.cssText = `
       position: absolute;
-      bottom: 20px;
+      bottom: ${getDefaultSubtitleBottom()};
       left: 50%;
       transform: translateX(-50%);
       color: #ffffff;
@@ -1430,7 +1893,7 @@ function addVideoObserver() {
                   const overlayDetached = !container?.isConnected;
                   const overlayOnWrongPlayer =
                     container &&
-                    container.parentElement !== activeVideo?.parentElement;
+                    container.parentElement !== getOverlayParent(activeVideo);
 
                   if (
                     activeVideo &&
@@ -1566,7 +2029,7 @@ function scheduleSubtitleReattachment() {
         const playerChanged = currentVideo !== video;
         const overlayDetached = !container?.isConnected;
         const overlayOnWrongPlayer =
-          container && container.parentElement !== video.parentElement;
+          container && container.parentElement !== getOverlayParent(video);
 
         if (playerChanged || overlayDetached || overlayOnWrongPlayer) {
           console.log("Player layout changed, reattaching subtitles");
@@ -1604,12 +2067,16 @@ if (detectVideoPage()) {
   console.log("Initial video ID:", currentVideoId);
   addVideoObserver();
 
-  // Also check for existing video immediately
-  const existingVideo = getActiveVideoElement();
-  if (existingVideo) {
-    console.log("Video found on page load");
-    initializeSubtitleSystemForCurrentVideo();
-  }
+  // Also check for an existing video immediately, but only when the user has
+  // subtitles switched on, like every other start-up path.
+  chrome.storage.local.get(["subtitlesEnabled"], (result) => {
+    if (chrome.runtime.lastError || !result?.subtitlesEnabled) return;
+    if (subtitleInitializationInProgress) return;
+    if (getActiveVideoElement()) {
+      console.log("Video found on page load");
+      initializeSubtitleSystemForCurrentVideo();
+    }
+  });
 } else {
   console.log("not on video page");
 }

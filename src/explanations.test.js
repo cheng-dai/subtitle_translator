@@ -16,7 +16,7 @@ describe("AI explanation requests", () => {
     expect(payload.instructions).toContain("RESPONSE LANGUAGE: English (language code: en)");
     expect(JSON.parse(payload.input)).toEqual({
       originalText: input.originalText, translatedText: input.translatedText,
-      selectedText: input.selectedText, targetLanguage: "en",
+      selectedText: input.selectedText, sourceLanguage: "sv", targetLanguage: "en",
     });
     expect(payload.input).not.toContain(input.installationId);
   });
@@ -40,8 +40,8 @@ describe("AI explanation requests", () => {
       { trialStartedAt: 900000 },
     ]) expect(() => parseInput({ ...input, ...bad }, 2000)).toThrow();
   });
-  test("trial is exactly three days", () => {
-    expect(TRIAL_DURATION_MS).toBe(259200000);
+  test("trial is exactly seven days", () => {
+    expect(TRIAL_DURATION_MS).toBe(604800000);
   });
   test("accepts only completed text output, including multiple content items", () => {
     const output = [{ type: "message", content: [{ type: "output_text", text: "Meaning." }, { type: "output_text", text: "Example." }] }];

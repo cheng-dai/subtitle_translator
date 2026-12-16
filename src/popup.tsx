@@ -1,8 +1,18 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BarChart3, Settings } from "lucide-react";
-import LanguageSelector from "@/components/LanguageSelector";
+import LanguageSelector, { getLanguageName, selectClassName } from "@/components/LanguageSelector";
 import Changelog from "@/components/Changelog";
+import { getFeedbackUrl } from "@/data/feedback";
+import { hasYouTubeAccess, isYouTubeUrl, requestYouTubeAccess } from "@/data/youtube-access";
+import {
+  REVIEW_PROMPT_KEY,
+  REVIEW_URL,
+  loadReviewPrompt,
+  nextReviewPromptState,
+  type ReviewPromptState,
+} from "@/data/review-prompt";
+import { getTrialStage, trialDaysLeft, trialEndDay, type LicenseStatus } from "@/data/trial";
 import "./popup.css";
 
 interface SubtitleOption {
@@ -10,17 +20,9 @@ interface SubtitleOption {
   label: string;
 }
 
-interface VideoStatus {
+interface Status {
   text: string;
   type?: "success" | "error" | "info";
-}
-
-interface LicenseStatus {
-  hasAccess: boolean;
-  licensed: boolean;
-  trialActive: boolean;
-  trialEndsAt: number;
-  validationError?: string | null;
 }
 
 interface Offer {
@@ -29,29 +31,69 @@ interface Offer {
   displayPrice: string;
 }
 
+const feedbackUrl = getFeedbackUrl(chrome.runtime.getManifest().version);
+const EMPTY: Status = { text: "" };
+
+// Lingon's buttons: square, black for the one main action, outlined otherwise.
+const primaryButton =
+  "bg-neutral-900 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-neutral-700 disabled:cursor-wait";
+const secondaryButton =
+  "border border-neutral-900 bg-white px-3 py-2 text-xs font-medium text-neutral-900 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50";
+
+// A message about one control, shown right under it. Always rendered, so
+// screen readers already know the live region when the text changes.
+const StatusLine = ({ status, id }: { status: Status; id?: string }) => (
+  <p
+    id={id}
+    role="status"
+    className={
+      !status.text
+        ? "sr-only"
+        : status.type === "error"
+          ? "border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-800"
+          : "text-xs leading-5 text-neutral-500"
+    }
+  >
+    {status.text}
+  </p>
+);
+
+// Success messages confirm and go; errors and hints stay until something changes.
+function useClearSuccess(status: Status, setStatus: (status: Status) => void) {
+  useEffect(() => {
+    if (status.type !== "success") return;
+    const timer = setTimeout(() => setStatus(EMPTY), 3000);
+    return () => clearTimeout(timer);
+  }, [status, setStatus]);
+}
+
 const Popup = () => {
-  const [recentTargetLanguages, setRecentTargetLanguages] = useState<string[]>(
-    [],
-  );
+  const [recentTargetLanguages, setRecentTargetLanguages] = useState<string[]>([]);
   const [subtitlesEnabled, setSubtitlesEnabled] = useState(false);
   const [subtitleOptions, setSubtitleOptions] = useState<SubtitleOption[]>([]);
-  const [selectedSubtitleOption, setSelectedSubtitleOption] =
-    useState("closed");
+  const [selectedSubtitleOption, setSelectedSubtitleOption] = useState("closed");
   const [targetLanguage, setTargetLanguage] = useState("en");
   const [isLanguageLoading, setIsLanguageLoading] = useState(false);
-  const [videoStatus, setVideoStatus] = useState<VideoStatus>({
-    text: "",
-  });
+  const [videoDetected, setVideoDetected] = useState(false);
+  const [pageStatus, setPageStatus] = useState<Status>(EMPTY);
+  const [languageStatus, setLanguageStatus] = useState<Status>(EMPTY);
+  const [trackStatus, setTrackStatus] = useState<Status>(EMPTY);
   const [showSubtitleSelect, setShowSubtitleSelect] = useState(false);
-  const [fontScale, setFontScale] = useState(1);
   const [showChangelog, setShowChangelog] = useState(false);
-  const [previousVersion, setPreviousVersion] = useState<string | undefined>();
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
   const [licenseKey, setLicenseKey] = useState("");
   const [licenseBusy, setLicenseBusy] = useState(false);
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [licenseError, setLicenseError] = useState("");
+  const [checkoutError, setCheckoutError] = useState("");
   const [showLicenseEntry, setShowLicenseEntry] = useState(false);
   const [offer, setOffer] = useState<Offer | null>(null);
+  // "needed": the open tab is YouTube and Lingon hasn't been allowed there yet.
+  const [youtubeAccess, setYouTubeAccess] = useState<"needed" | "granted" | "not-youtube">("not-youtube");
+  const [reviewPrompt, setReviewPrompt] = useState<{ show: boolean; state: ReviewPromptState | undefined }>({ show: false, state: undefined });
+
+  useClearSuccess(languageStatus, setLanguageStatus);
+  useClearSuccess(trackStatus, setTrackStatus);
 
   // Load saved state on component mount
   useEffect(() => {
@@ -76,7 +118,6 @@ const Popup = () => {
         "targetLanguage",
         "showChangelog",
         "previousVersion",
-        "fontScale",
       ]);
       const enabled = status.hasAccess
         ? (savedSettings.subtitlesEnabled ?? false)
@@ -91,39 +132,52 @@ const Popup = () => {
           savedSettings.selectedSubtitleOption) as string) ?? "closed",
       );
       setTargetLanguage((savedSettings.targetLanguage as string) ?? "en");
-      setFontScale((savedSettings.fontScale as number) ?? 1);
+      void loadReviewPrompt(chrome.storage.local).then(setReviewPrompt).catch(() => undefined);
 
-      // Check if we should show changelog
       if (
         savedSettings.showChangelog &&
         savedSettings.previousVersion &&
         savedSettings.previousVersion !== chrome.runtime.getManifest().version
       ) {
         setShowChangelog(true);
-        setPreviousVersion(savedSettings.previousVersion as string | undefined);
       }
 
-      if (enabled) {
-        checkVideoAndLoadOptions();
+      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const onYouTube = isYouTubeUrl(activeTab?.url);
+      const youtubeAllowed = onYouTube && await hasYouTubeAccess();
+      setYouTubeAccess(!onYouTube ? "not-youtube" : youtubeAllowed ? "granted" : "needed");
+
+      if (enabled && (!onYouTube || youtubeAllowed)) {
+        checkVideoAndLoadOptions(onYouTube);
       }
     })();
   }, []);
 
+  // Chrome shows its own prompt; once allowed, the background loads Lingon
+  // into this tab by reloading it.
+  const enableYouTube = async () => {
+    if (await requestYouTubeAccess()) {
+      setYouTubeAccess("granted");
+      window.close();
+    }
+  };
+
   const startCheckout = async () => {
-    setLicenseBusy(true);
-    setLicenseError("");
+    setCheckoutBusy(true);
+    setCheckoutError("");
     try {
       const result = await chrome.runtime.sendMessage({ action: "createCheckout" });
-      if (!result?.url) throw new Error(result?.error || "Unable to start checkout");
+      if (!result?.url) throw new Error("checkout");
       await chrome.tabs.create({ url: result.url });
-    } catch (error) {
-      setLicenseError(error instanceof Error ? error.message : "Unable to start checkout");
+    } catch {
+      setCheckoutError("Couldn't open checkout. Check your connection and try again.");
     } finally {
-      setLicenseBusy(false);
+      setCheckoutBusy(false);
     }
   };
 
   const activateEnteredLicense = async () => {
+    if (!licenseKey.trim() || licenseBusy) return;
     setLicenseBusy(true);
     setLicenseError("");
     try {
@@ -131,21 +185,34 @@ const Popup = () => {
         action: "activateLicense",
         licenseKey,
       })) as LicenseStatus;
-      if (!status.licensed) throw new Error("That license key is not valid");
+      if (!status.licensed) {
+        setLicenseError(
+          status.validationError
+            ? "Couldn't check the key. Check your connection and try again."
+            : "That key wasn't recognised. Copy it again from the page you saw after paying.",
+        );
+        return;
+      }
       setLicenseStatus(status);
       setLicenseKey("");
-    } catch (error) {
-      setLicenseError(error instanceof Error ? error.message : "Unable to activate license");
+    } catch {
+      setLicenseError("Couldn't check the key. Check your connection and try again.");
     } finally {
       setLicenseBusy(false);
     }
   };
 
+  const handleReviewChoice = (choice: "review" | "feedback" | "later") => {
+    const state = nextReviewPromptState(choice, reviewPrompt.state, Date.now());
+    setReviewPrompt({ show: false, state });
+    void chrome.storage.local.set({ [REVIEW_PROMPT_KEY]: state });
+  };
+
   const handleCloseChangelog = async () => {
     setShowChangelog(false);
-    // Mark changelog as seen
     await chrome.storage.local.set({ showChangelog: false });
-    // Clear the badge
+    // Read here, so the overlay's update note has nothing left to say.
+    await chrome.storage.local.remove("updateNotice");
     await chrome.action.setBadgeText({ text: "" });
   };
 
@@ -154,18 +221,23 @@ const Popup = () => {
     window.close();
   };
 
-  const checkVideoAndLoadOptions = () => {
+  const checkVideoAndLoadOptions = (onYouTube = youtubeAccess !== "not-youtube") => {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const onSupportedSite = /^https:\/\/([^/]+\.)?(svtplay|urplay)\.se\//.test(tabs[0]?.url ?? "");
       chrome.tabs.sendMessage(
         tabs[0]?.id || 0,
         { action: "initialCheck" },
         (response) => {
+          setVideoDetected(Boolean(response?.videoDetected));
           if (response && response.videoDetected) {
             loadSubtitleOptions(response.videoId);
           } else if (response && !response.videoDetected) {
-            setVideoStatus({ text: "No video detected", type: "info" });
+            setPageStatus({ text: "Open a video to see subtitles", type: "info" });
+          } else if (onYouTube || onSupportedSite) {
+            // Lingon is allowed here, but this tab was open before it could load.
+            setPageStatus({ text: "Reload this page to start Lingon", type: "info" });
           } else {
-            setVideoStatus({ text: "Unknown", type: "info" });
+            setPageStatus({ text: "Open a video on SVT Play, UR Play or YouTube", type: "info" });
           }
         },
       );
@@ -173,13 +245,8 @@ const Popup = () => {
   };
 
   const loadSubtitleOptions = (videoId?: string) => {
-    console.log("Loading subtitle options...");
-
     const timeout = setTimeout(() => {
-      setVideoStatus({
-        text: "Loading subtitles timed out",
-        type: "error",
-      });
+      setPageStatus({ text: "Subtitles took too long to load. Reload the page and try again.", type: "error" });
       setShowSubtitleSelect(false);
     }, 10000);
 
@@ -187,48 +254,27 @@ const Popup = () => {
       { action: "videoFound", videoId },
       (response) => {
         clearTimeout(timeout);
-        if (chrome.runtime.lastError) {
-          console.error(
-            "Error loading subtitle options:",
-            chrome.runtime.lastError,
-          );
-          setVideoStatus({
-            text: "Error loading subtitles",
-            type: "error",
-          });
+        if (chrome.runtime.lastError || !response) {
+          console.error("Error loading subtitle options:", chrome.runtime.lastError);
+          setPageStatus({ text: "Couldn't load subtitles. Reload the page and try again.", type: "error" });
           setShowSubtitleSelect(false);
           return;
         }
 
-        if (
-          response &&
-          response.subtitleOptions &&
-          response.subtitleOptions.length > 0
-        ) {
+        if (response.subtitleOptions?.length > 0) {
           setSubtitleOptions(response.subtitleOptions);
           setShowSubtitleSelect(response.subtitleOptions.length > 1);
-        } else if (!response) {
-          setVideoStatus({
-            text: "Extension background did not respond",
-            type: "error",
-          });
-          setShowSubtitleSelect(false);
         } else if (response.error) {
-          setVideoStatus({
+          setPageStatus({
             text:
               response.error === "Translator not available"
-                ? "Translation service not available"
-                : response.licenseRequired
-                  ? "License required"
-                : "Error loading subtitles",
+                ? "Translation isn't available here. Lingon needs a recent Chrome on a computer."
+                : "Couldn't load subtitles. Reload the page and try again.",
             type: "error",
           });
           setShowSubtitleSelect(false);
         } else {
-          setVideoStatus({
-            text: "No subtitles available for this video",
-            type: "info",
-          });
+          setPageStatus({ text: "This video has no subtitles", type: "info" });
           setShowSubtitleSelect(false);
         }
       },
@@ -240,10 +286,13 @@ const Popup = () => {
     chrome.storage.local.set({ subtitlesEnabled: enabled });
 
     if (enabled) {
-      checkVideoAndLoadOptions();
+      // On YouTube without access, the "Enable on YouTube" card says what to do.
+      if (youtubeAccess !== "needed") checkVideoAndLoadOptions();
     } else {
       setShowSubtitleSelect(false);
-      setVideoStatus({ text: "" });
+      setPageStatus(EMPTY);
+      setLanguageStatus(EMPTY);
+      setTrackStatus(EMPTY);
     }
 
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
@@ -255,77 +304,39 @@ const Popup = () => {
   };
 
   const handleSubtitleChange = (subtitleUrl: string) => {
-    if (!subtitleUrl) {
-      console.error("No subtitle selected - selectedSubtitle is empty or null");
-      return;
-    }
-
+    if (!subtitleUrl) return;
     setSelectedSubtitleOption(subtitleUrl);
 
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      try {
-        chrome.storage.local.set({
-          selectedSubtitleOption: subtitleUrl,
-          selectedSubtitleUrl: subtitleUrl,
-        });
-      } catch (error) {
-        console.error("Error saving selected subtitle:", error);
-      }
-
-      setVideoStatus({ text: "Updating subtitles...", type: "info" });
+      chrome.storage.local.set({
+        selectedSubtitleOption: subtitleUrl,
+        selectedSubtitleUrl: subtitleUrl,
+      });
+      setTrackStatus({ text: "Switching subtitles…", type: "info" });
 
       chrome.tabs.sendMessage(
         tabs[0]?.id || 0,
-        {
-          action: "updateSubtitleTrack",
-          subtitleUrl: subtitleUrl,
-        },
+        { action: "updateSubtitleTrack", subtitleUrl },
         (response) => {
-          if (chrome.runtime.lastError) {
-            console.error(
-              "Error updating subtitle track:",
-              chrome.runtime.lastError,
-            );
-            setVideoStatus({
-              text: "Error updating subtitles",
-              type: "error",
-            });
+          if (chrome.runtime.lastError || !response?.success) {
+            console.error("Subtitle update failed:", chrome.runtime.lastError ?? response?.error);
+            setTrackStatus({ text: "Couldn't switch subtitles. Reload the page and try again.", type: "error" });
             return;
           }
-
-          if (response && response.success) {
-            setVideoStatus({
-              text: "Subtitles updated successfully",
-              type: "success",
-            });
-          } else {
-            setVideoStatus({
-              text: "Failed to update subtitles",
-              type: "error",
-            });
-            console.error("Subtitle update failed:", response?.error);
-          }
+          setTrackStatus({ text: "Subtitles switched", type: "success" });
         },
       );
     });
   };
 
-  const handleFontScaleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fontScale = parseFloat(e.target.value);
-    setFontScale(fontScale);
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      chrome.tabs.sendMessage(tabs[0]?.id || 0, {
-        action: "updateFontScale",
-        fontScale: fontScale,
-      });
-    });
-  };
-
-  const handleLanguageChange = (langCode: string) => {
+  // The status reflects what the background actually reports: the on-device
+  // model can take a while to download, so a timer can't say it's done.
+  const handleLanguageChange = async (langCode: string) => {
     const nextRecentTargetLanguages = [
       langCode,
       ...recentTargetLanguages.filter((code) => code !== langCode),
     ].slice(0, 3);
+    const name = getLanguageName(langCode);
 
     setTargetLanguage(langCode);
     setRecentTargetLanguages(nextRecentTargetLanguages);
@@ -333,96 +344,113 @@ const Popup = () => {
       targetLanguage: langCode,
       recentTargetLanguages: nextRecentTargetLanguages,
     });
+
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.id) return;
+    if (/svtplay\.se|urplay\.se|youtube\.com/.test(tab.url ?? "")) {
+      chrome.tabs
+        .sendMessage(tab.id, { action: "languageChanging", newLanguage: langCode })
+        .catch(() => undefined);
+    }
+
     setIsLanguageLoading(true);
-
-    setVideoStatus({
-      text: "Loading language model...",
-      type: "info",
-    });
-
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (
-        tabs[0]?.id &&
-        (tabs[0].url?.includes("svtplay.se") ||
-          tabs[0].url?.includes("urplay.se"))
-      ) {
-        chrome.tabs
-          .sendMessage(tabs[0].id, {
-            action: "languageChanging",
-            newLanguage: langCode,
-          })
-          .catch((error) => {
-            console.log(
-              "Could not send language changing message to content script:",
-              error,
-            );
-          });
-      }
-    });
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]?.id) {
-        chrome.runtime.sendMessage({
-          action: "changeTargetLanguage",
-          targetLanguage: langCode,
-        });
-      }
-    });
-
-    setTimeout(() => {
-      setIsLanguageLoading(false);
-      setVideoStatus({
-        text: "Language changed successfully",
-        type: "success",
+    setLanguageStatus({ text: `Preparing ${name}…`, type: "info" });
+    try {
+      const result = await chrome.runtime.sendMessage({
+        action: "changeTargetLanguage",
+        targetLanguage: langCode,
       });
-    }, 2000);
-  };
-
-  const getStatusStyles = (type?: string) => {
-    switch (type) {
-      case "success":
-        return "bg-emerald-50 text-emerald-800 border-emerald-200";
-      case "error":
-        return "bg-rose-50 text-rose-800 border-rose-200";
-      case "info":
-      default:
-        return "bg-sky-50 text-sky-800 border-sky-200";
+      if (!result?.success) throw new Error(result?.error);
+      setLanguageStatus(videoDetected ? { text: `Translating into ${name}`, type: "success" } : EMPTY);
+    } catch {
+      setLanguageStatus({ text: `Couldn't load ${name}. Try again, or choose another language.`, type: "error" });
+    } finally {
+      setIsLanguageLoading(false);
     }
   };
 
   const selectedSubtitleValue =
-    subtitleOptions.find((option) => option.url === selectedSubtitleOption)
-      ?.url ??
-    subtitleOptions.find((option) =>
-      option.url.includes(selectedSubtitleOption),
-    )?.url ??
+    subtitleOptions.find((option) => option.url === selectedSubtitleOption)?.url ??
+    subtitleOptions.find((option) => option.url.includes(selectedSubtitleOption))?.url ??
     subtitleOptions[0]?.url ??
     "";
 
-  return (
-    <div className={`relative flex w-[320px] flex-col overflow-hidden rounded-2xl bg-stone-50 text-slate-900 font-sans ${showChangelog ? "min-h-[360px]" : ""}`}>
-      {/* Changelog Overlay */}
-      {showChangelog && (
-        <Changelog
-          previousVersion={previousVersion}
-          onClose={handleCloseChangelog}
-        />
-      )}
+  const stage = licenseStatus ? getTrialStage(licenseStatus) : null;
+  const buyLabel = checkoutBusy ? "Opening…" : offer ? `Buy for ${offer.displayPrice}` : "Buy";
 
-      {/* Header */}
-      <div className="px-4 py-4 border-b border-stone-200 bg-white">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <h1 className="text-sm font-semibold leading-tight">
-              Lingon
-            </h1>
-          </div>
-          <nav aria-label="Lingon pages" className="flex items-center gap-1">
+  const licenseForm = (id: string, autoFocus = false) => (
+    <form
+      className="flex flex-col gap-1.5 text-left"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void activateEnteredLicense();
+      }}
+    >
+      <label htmlFor={id} className="text-xs font-medium text-neutral-600">License key</label>
+      <div className="flex gap-2">
+        <input
+          id={id}
+          name="licenseKey"
+          value={licenseKey}
+          onChange={(event) => setLicenseKey(event.target.value)}
+          placeholder="LINGON-XXXX-…"
+          autoComplete="off"
+          spellCheck={false}
+          autoFocus={autoFocus}
+          aria-invalid={Boolean(licenseError)}
+          aria-describedby={`${id}-help`}
+          className="min-w-0 flex-1 border border-neutral-500 bg-white px-2 py-2 text-xs text-neutral-900 placeholder:text-neutral-500"
+        />
+        <button type="submit" disabled={licenseBusy || !licenseKey.trim()} className={secondaryButton}>
+          {licenseBusy ? "Checking…" : "Activate"}
+        </button>
+      </div>
+      <p id={`${id}-help`} role="status" className={`text-xs leading-5 ${licenseError ? "text-rose-700" : "text-neutral-500"}`}>
+        {licenseError || "It was shown on the page after you paid."}
+      </p>
+    </form>
+  );
+
+  const alreadyPurchased = (id: string) => (
+    <>
+      <button
+        type="button"
+        onClick={() => setShowLicenseEntry((shown) => !shown)}
+        aria-expanded={showLicenseEntry}
+        aria-controls={`${id}-form`}
+        className="-my-1 self-start py-1 text-xs text-neutral-500 underline underline-offset-2 hover:text-neutral-900"
+      >
+        Already purchased?
+      </button>
+      {showLicenseEntry && <div id={`${id}-form`}>{licenseForm(id, true)}</div>}
+    </>
+  );
+
+  const checkoutNote = (
+    <p className={`text-xs leading-5 ${checkoutError ? "text-rose-700" : "text-neutral-500"}`} role="status">
+      {checkoutError || "Opens Stripe in a new tab. Lingon unlocks itself when you've paid."}
+    </p>
+  );
+
+  const section = (children: ReactNode, label: string) => (
+    <section aria-label={label} className="flex flex-col gap-2 border-t border-neutral-200 pt-4">
+      {children}
+    </section>
+  );
+
+  return (
+    <div className={`relative flex w-[320px] flex-col overflow-hidden bg-white font-sans text-neutral-900 ${showChangelog ? "min-h-[540px]" : ""}`}>
+      {showChangelog && <Changelog onClose={handleCloseChangelog} />}
+
+      <header className="flex items-center justify-between border-b border-neutral-200 px-4 py-3">
+        <h1 className="text-sm font-medium">Lingon</h1>
+        <nav aria-label="Lingon pages" className="flex items-center">
           <button
             type="button"
             onClick={() => void openPage("dashboard.html")}
             aria-label="Statistics"
             title="Statistics"
-            className="rounded-md p-2 text-slate-500 transition-colors hover:bg-stone-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+            className="p-2 text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
           >
             <BarChart3 size={18} aria-hidden="true" />
           </button>
@@ -431,151 +459,189 @@ const Popup = () => {
             onClick={() => void openPage("settings.html")}
             aria-label="Settings"
             title="Settings"
-            className="rounded-md p-2 text-slate-500 transition-colors hover:bg-stone-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+            className="p-2 text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
           >
             <Settings size={18} aria-hidden="true" />
           </button>
-          </nav>
-        </div>
-      </div>
+        </nav>
+      </header>
 
-      <div className="flex-1 p-4 flex flex-col gap-4">
-        {licenseStatus?.trialActive && (
-          <div className="flex flex-col gap-2 rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-xs text-orange-900">
-            <div className="flex items-center justify-between gap-2">
-              <span>3-day free trial: {Math.max(1, Math.ceil((licenseStatus.trialEndsAt - Date.now()) / 86400000))} days left</span>
-              <button type="button" onClick={startCheckout} disabled={licenseBusy || !offer} className="font-semibold underline disabled:opacity-50">Buy for {offer?.displayPrice ?? "…"}</button>
+      <div className="flex flex-1 flex-col gap-4 p-4">
+        {stage === "ended" && (
+          <section aria-labelledby="paywall-heading" className="flex flex-col gap-3 border border-neutral-200 p-4">
+            <div className="text-center">
+              <h2 id="paywall-heading" className="text-base font-medium">Your free trial has ended</h2>
+              <p className="mt-1 text-xs leading-5 text-neutral-500">
+                Unlock Lingon permanently{offer ? ` for ${offer.displayPrice}` : ""}. No subscription or account.
+              </p>
             </div>
-            <button type="button" onClick={() => setShowLicenseEntry((shown) => !shown)} className="self-start text-[11px] font-medium text-orange-800 underline">Already purchased?</button>
-            {showLicenseEntry && (
-              <div className="flex gap-2">
-                <input value={licenseKey} onChange={(event) => setLicenseKey(event.target.value)} placeholder="LINGON-XXXX-…" className="min-w-0 flex-1 rounded-md border border-orange-200 bg-white px-2 py-2 text-xs text-slate-900" />
-                <button type="button" disabled={licenseBusy || !licenseKey.trim()} onClick={activateEnteredLicense} className="rounded-md bg-orange-600 px-3 text-xs font-semibold text-white disabled:opacity-50">Activate</button>
-              </div>
-            )}
-            {licenseError && <p className="text-xs text-rose-700">{licenseError}</p>}
-          </div>
-        )}
-
-        {licenseStatus && !licenseStatus.hasAccess && (
-          <section className="flex flex-col gap-3 rounded-xl border border-orange-200 bg-white p-4 text-center">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">Your free trial has ended</h2>
-              <p className="mt-1 text-xs leading-5 text-slate-500">Unlock Lingon permanently for {offer?.displayPrice ?? "the displayed price"}. No subscription or account.</p>
-            </div>
-            <button type="button" disabled={licenseBusy || !offer} onClick={startCheckout} className="rounded-lg bg-orange-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50">
-              {licenseBusy ? "Opening…" : `Unlock for ${offer?.displayPrice ?? "…"}`}
+            <button type="button" disabled={checkoutBusy} onClick={startCheckout} className={`${primaryButton} py-2.5 text-sm`}>
+              {checkoutBusy ? "Opening…" : offer ? `Unlock for ${offer.displayPrice}` : "Unlock Lingon"}
             </button>
-            <div className="flex gap-2">
-              <input value={licenseKey} onChange={(event) => setLicenseKey(event.target.value)} placeholder="LINGON-XXXX-…" className="min-w-0 flex-1 rounded-md border border-stone-300 px-2 py-2 text-xs" />
-              <button type="button" disabled={licenseBusy || !licenseKey.trim()} onClick={activateEnteredLicense} className="rounded-md border border-stone-300 px-3 text-xs font-medium disabled:opacity-50">Activate</button>
-            </div>
-            {licenseError && <p className="text-xs text-rose-700">{licenseError}</p>}
+            {checkoutNote}
+            <div className="border-t border-neutral-200 pt-3">{licenseForm("paywall-key")}</div>
           </section>
         )}
 
-        {/* Status Message */}
-        {videoStatus.text && (
-          <div
-            className={`text-xs font-medium px-3 py-2 rounded-md border ${getStatusStyles(videoStatus.type)}`}
-          >
-            {videoStatus.text}
-          </div>
+        {stage === "last-day" && licenseStatus?.trialEndsAt && (
+          <section aria-labelledby="last-day-heading" className="flex flex-col gap-3 border border-neutral-900 p-4">
+            <div>
+              <h2 id="last-day-heading" className="text-sm font-medium">
+                Your free trial ends {trialEndDay(licenseStatus.trialEndsAt)}
+              </h2>
+              <p className="mt-1 text-xs leading-5 text-neutral-500">
+                After that, subtitles stop until you unlock Lingon. One payment, no subscription.
+              </p>
+            </div>
+            <button type="button" disabled={checkoutBusy} onClick={startCheckout} className={primaryButton}>
+              {buyLabel}
+            </button>
+            {checkoutNote}
+            {alreadyPurchased("last-day-key")}
+          </section>
         )}
 
-        {/* Main Controls Section */}
-        {licenseStatus?.hasAccess && <section className="flex flex-col gap-3">
-          {/* Enable Subtitles Toggle */}
-          <div className="py-1">
-            <div className="flex items-center justify-between">
-                <label htmlFor="subtitlesEnabled" className="text-sm font-medium text-slate-900">
-                  Bilingual subtitles
-                </label>
-              <label className="relative inline-block w-11 h-6">
+        {youtubeAccess === "needed" && (
+          <section aria-labelledby="youtube-access-heading" className="border border-neutral-200 p-4">
+            <h2 id="youtube-access-heading" className="text-sm font-medium">Use Lingon on YouTube</h2>
+            <p className="mt-1 text-xs leading-relaxed text-neutral-500">
+              Chrome will ask to let Lingon read and change youtube.com, so it can show subtitles there.
+            </p>
+            <button type="button" onClick={() => void enableYouTube()} className={`${primaryButton} mt-3`}>
+              Enable on YouTube
+            </button>
+          </section>
+        )}
+
+        {licenseStatus?.hasAccess && (
+          <section aria-label="Subtitles" className="flex flex-col gap-2">
+            <div className="flex items-center justify-between py-1">
+              <label htmlFor="subtitlesEnabled" className="text-sm font-medium">
+                Bilingual subtitles
+              </label>
+              <span className="relative inline-block h-6 w-11">
                 <input
                   id="subtitlesEnabled"
                   type="checkbox"
+                  role="switch"
                   checked={subtitlesEnabled}
                   onChange={(e) => handleSubtitleToggle(e.target.checked)}
-                  className="w-0 h-0 opacity-0"
+                  className="absolute h-0 w-0 opacity-0"
                 />
-                <span className="slider"></span>
-              </label>
+                <label htmlFor="subtitlesEnabled" className="slider" aria-hidden="true" />
+              </span>
             </div>
-          </div>
+            <StatusLine status={pageStatus} />
+          </section>
+        )}
 
-          {/* Subtitle Track Selector */}
-          {showSubtitleSelect && subtitleOptions.length > 1 && (
-            <div className="border-t border-stone-200 pt-3">
+        {licenseStatus?.hasAccess && subtitlesEnabled && (
+          <section aria-label="Languages" className="flex flex-col gap-4 border-t border-neutral-200 pt-4">
+            <div className="flex flex-col gap-2">
+              <LanguageSelector
+                selectedLanguage={targetLanguage}
+                handleLanguageChange={(code) => void handleLanguageChange(code)}
+                isLanguageLoading={isLanguageLoading}
+                recentTargetLanguages={recentTargetLanguages}
+                describedBy="language-status"
+              />
+              <StatusLine status={languageStatus} id="language-status" />
+            </div>
+
+            {/* Below the language on purpose: the list arrives a moment after
+                opening, and nothing the user reaches for should move then. */}
+            {showSubtitleSelect && subtitleOptions.length > 1 && (
               <div className="flex flex-col gap-2">
-                <label
-                  htmlFor="subtitleSelect"
-                  className="text-xs font-medium text-slate-600"
-                >
-                  Track
+                <label htmlFor="subtitleSelect" className="text-xs font-medium text-neutral-600">
+                  Original subtitles
                 </label>
                 <select
                   id="subtitleSelect"
-                  className="w-full cursor-pointer rounded-md border border-stone-300 bg-white px-3 py-2 text-xs text-slate-900 transition-colors hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300"
+                  className={selectClassName}
                   value={selectedSubtitleValue}
                   onChange={(e) => handleSubtitleChange(e.target.value)}
+                  aria-describedby="track-status"
                 >
-                  {subtitleOptions.length > 0 ? (
-                    subtitleOptions.map((option) => (
-                      <option key={option.url} value={option.url}>
-                        {option.label}
-                      </option>
-                    ))
-                  ) : (
-                    <option value="">Loading...</option>
-                  )}
+                  {subtitleOptions.map((option) => (
+                    <option key={option.url} value={option.url}>
+                      {option.label}
+                    </option>
+                  ))}
                 </select>
+                <StatusLine status={trackStatus} id="track-status" />
               </div>
+            )}
+          </section>
+        )}
+
+        {(stage === "running" || stage === "not-started") && licenseStatus && section(
+          <>
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">{stage === "running" ? "Free trial" : "7-day free trial"}</p>
+                <p className="mt-0.5 text-xs text-neutral-500">
+                  {stage === "running" && licenseStatus.trialEndsAt
+                    ? trialDaysLeft(licenseStatus.trialEndsAt)
+                    : "Starts when you watch"}
+                </p>
+              </div>
+              <button type="button" disabled={checkoutBusy} onClick={startCheckout} className={`${secondaryButton} shrink-0`}>
+                {buyLabel}
+              </button>
             </div>
-          )}
-        </section>}
+            {checkoutError && checkoutNote}
+            {alreadyPurchased("trial-key")}
+          </>,
+          "Free trial",
+        )}
 
-        {/* Translation Settings Section */}
-        {licenseStatus?.hasAccess && subtitlesEnabled && (
-          <section className="flex flex-col gap-3 border-t border-stone-200 pt-4">
-            <div className="flex flex-col gap-4">
-              <LanguageSelector
-                selectedLanguage={targetLanguage}
-                handleLanguageChange={handleLanguageChange}
-                isLanguageLoading={isLanguageLoading}
-                recentTargetLanguages={recentTargetLanguages}
-              />
+        {stage === "licensed" && section(
+          <p className="text-xs text-neutral-500">Lifetime license. Thank you for supporting Lingon.</p>,
+          "License",
+        )}
 
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="fontSize"
-                  className="text-xs font-medium text-slate-600"
+        {reviewPrompt.show && (
+          <section aria-labelledby="review-heading" className="border border-neutral-200 p-4">
+            <h2 id="review-heading" className="text-sm font-medium">Enjoying Lingon?</h2>
+            <p className="mt-1 text-xs leading-relaxed text-neutral-500">
+              A review helps other learners find it.{feedbackUrl && " Something not right? Tell me."}
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <a
+                href={REVIEW_URL}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => handleReviewChoice("review")}
+                className={primaryButton}
+              >
+                Leave a review
+              </a>
+              {feedbackUrl && (
+                <a
+                  href={feedbackUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => handleReviewChoice("feedback")}
+                  className={secondaryButton}
                 >
-                  Text size
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="range"
-                    id="fontSize"
-                    value={fontScale}
-                    min={0.5}
-                    max={3}
-                    step={0.1}
-                    onChange={(e) => handleFontScaleChange(e)}
-                    className="w-[164px] accent-slate-900"
-                  />
-                </div>
-              </div>
+                  Send feedback
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => handleReviewChoice("later")}
+                className="ml-auto px-1 py-1.5 text-xs text-neutral-500 hover:text-neutral-900"
+              >
+                Not now
+              </button>
             </div>
           </section>
         )}
       </div>
-
     </div>
   );
 };
 
-// Initialize the React app
 const container = document.getElementById("popup");
 if (container) {
   const root = createRoot(container);

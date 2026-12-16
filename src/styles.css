@@ -54,39 +54,50 @@
   }
 }
 
-/* Custom toggle switch styles that can't be easily replicated with Tailwind */
+/* Popup toggle. Off is an outlined track with a grey knob, on is solid
+   black: both states clear 3:1 against white, and no shadows (the pages look). */
 .slider {
   position: absolute;
-  cursor: pointer;
   inset: 0;
-  background-color: #d6d3d1;
+  cursor: pointer;
+  background: #fff;
+  border: 1px solid #737373;
   border-radius: 24px;
-  transition: all 0.2s;
+  transition: background-color 0.15s ease-out, border-color 0.15s ease-out;
 }
 
 .slider:before {
   position: absolute;
   content: "";
-  background-color: #fff;
-  border-radius: 50%;
-  width: 20px;
-  height: 20px;
+  top: 2px;
   left: 2px;
-  bottom: 2px;
-  transition: all 0.2s;
-  box-shadow: 0 1px 2px #0002;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #737373;
+  transition: transform 0.15s ease-out, background-color 0.15s ease-out;
 }
 
 input:checked + .slider {
-  background: #0f172a;
-}
-
-input:focus + .slider {
-  box-shadow: 0 0 0 3px #cbd5e1;
+  background: #171717;
+  border-color: #171717;
 }
 
 input:checked + .slider:before {
+  background: #fff;
   transform: translateX(20px);
+}
+
+input:focus-visible + .slider {
+  outline: 2px solid #171717;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slider,
+  .slider:before {
+    transition: none;
+  }
 }
 
 /* Tailwind theme configuration */

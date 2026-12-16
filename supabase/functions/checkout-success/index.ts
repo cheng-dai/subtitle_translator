@@ -1,7 +1,15 @@
 import Stripe from "npm:stripe@^22";
+import { jsonResponse } from "../_shared/cors.ts";
 import { provisionLicense } from "../_shared/licenses.ts";
+import { unlockedPage } from "../_shared/success-page.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!);
+
+// The extension fetches this page with format=json to activate the license by
+// itself; people see the plain-text version.
+function wantsJson(url: URL): boolean {
+  return url.searchParams.get("format") === "json";
+}
 
 function receipt(content: string, status = 200): Response {
   return new Response(content, {
@@ -24,6 +32,7 @@ Deno.serve(async (request) => {
   try {
     const session = await stripe.checkout.sessions.retrieve(sessionId);
     if (session.payment_status !== "paid") {
+      if (wantsJson(url)) return jsonResponse({ status: "processing" }, 202);
       return receipt("Payment processing\n\nYour payment has not completed yet. Refresh this page in a moment.", 202);
     }
     const email = session.customer_details?.email;
@@ -36,14 +45,8 @@ Deno.serve(async (request) => {
         : session.payment_intent?.id ?? null,
       customerEmail: email,
     });
-    return receipt(`LINGON IS UNLOCKED
-
-Copy this license key and paste it into the Lingon extension:
-
-${licenseKey}
-
-Keep this key with your Stripe receipt so you can restore Lingon later.
-You can now close this tab and return to Lingon.`);
+    if (wantsJson(url)) return jsonResponse({ licenseKey });
+    return receipt(unlockedPage(licenseKey));
   } catch (error) {
     console.error("Unable to complete purchase", error);
     return receipt("We couldn't retrieve your license\n\nYour payment is safe. Please refresh this page or contact support with your Stripe receipt.", 500);

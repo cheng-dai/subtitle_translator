@@ -12,8 +12,9 @@ function backgroundFixture(translate = async () => "Hello") {
   const context = createContext({
     console: quietConsole,
     chrome: {
+      permissions: { onAdded: { addListener: noop }, onRemoved: { addListener: noop } },
       runtime: { onMessage: { addListener: noop }, onInstalled: { addListener: noop } },
-      tabs: { onRemoved: { addListener: noop } },
+      tabs: { onRemoved: { addListener: noop }, onUpdated: { addListener: noop } },
       storage: { session: { set: async () => {} } },
     },
   });
@@ -38,7 +39,7 @@ describe("AI explanation access and context", () => {
     return { context, state };
   }
   test("expired trials reject AI even with a lifetime license", async () => {
-    const { context } = fixture(3 * 86400000);
+    const { context } = fixture(7 * 86400000);
     const result = await runInContext("explainSubtitle(1, {})", context);
     expect(result.error).toContain("trial has ended");
   });
@@ -145,7 +146,8 @@ function contentFixture(settings = {}) {
     style: {}, dataset: {}, isConnected: true,
     getBoundingClientRect: () => rect,
     querySelector: (selector) => selector.includes("original") ? original
-      : selector.includes("translated-subtitle-text") ? translated : {},
+      : selector.includes("translated-subtitle-text") ? translated
+        : selector.includes("update-notice") ? null : {},
   };
   const video = { currentTime: 2, getBoundingClientRect: () => rect };
   const location = { href: "https://www.svtplay.se/" };
@@ -157,6 +159,7 @@ function contentFixture(settings = {}) {
     document: { querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, addEventListener: noop },
     window: { location, innerWidth: 1280, addEventListener: noop },
     chrome: {
+      permissions: { onAdded: { addListener: noop }, onRemoved: { addListener: noop } },
       storage: { local: { get: (keys, callback) => callback?.(settings) }, onChanged: { addListener: (callback) => { context.storageChanged = callback; } } },
       runtime: { onMessage: { addListener: noop }, sendMessage: (message, respond) => pending.push({ message, respond }) },
     },
@@ -205,7 +208,9 @@ describe("subtitle layout preference", () => {
     expect(container.dataset.subtitleLayout).toBe("side-by-side");
     context.storageChanged({ subtitleLayout: {} }, "local");
     expect(container.dataset.subtitleLayout).toBe("stacked");
-    expect(container.style.width).toBe("");
+    // Stacked keeps a fixed width so controls don't move as subtitles change.
+    expect(container.style.width).toBe(container.style.maxWidth);
+    expect(container.style.width).not.toBe("");
   });
 });
 
@@ -259,14 +264,16 @@ describe("compact replay controls", () => {
   test("creates accessible normal and slow replay buttons and routes their actions", async () => {
     const { context, container } = controlsFixture();
     const pair = container.querySelector("[data-subtitle-text-pair]");
-    expect(pair.children[0].dataset.originalSubtitleText).toBe("true");
-    expect(pair.children[1].dataset.translatedSubtitleText).toBe("true");
+    expect(pair.children[0].dataset.subtitleLine).toBe("original");
+    expect(pair.children[0].children[0].dataset.originalSubtitleText).toBe("true");
+    expect(pair.children[1].dataset.subtitleLine).toBe("translation");
+    expect(pair.children[1].children[0].dataset.translatedSubtitleText).toBe("true");
     expect(pair.querySelector("[data-subtitle-controls]")).toBeNull();
     const normal = container.querySelector("[data-subtitle-replay]");
     const slow = container.querySelector("[data-subtitle-slow-replay]");
-    expect(normal.textContent).toBe("↺ Replay");
-    expect(slow.textContent).toBe("Replay 0.75x");
-    expect(normal.title).toBe("");
+    expect(normal.textContent).toBe("↺");
+    expect(slow.textContent).toBe("↺ 0.75×");
+    expect(normal.title).toBe("Replay current subtitle");
     expect(slow.title).toContain("0.75×");
     expect(slow.attributes["aria-label"]).toContain("slowly");
     expect(normal.disabled).toBe(false);
@@ -343,8 +350,8 @@ describe("compact replay controls", () => {
     expect(status.textContent).toBe("");
     await slow.dispatch("click");
     expect(status.textContent).toBe("");
-    expect(normal.textContent).toBe("↺ Replay");
-    expect(slow.textContent).toBe("Replay 0.75x");
+    expect(normal.textContent).toBe("↺");
+    expect(slow.textContent).toBe("↺ 0.75×");
     expect(timers).toHaveLength(0);
   });
 

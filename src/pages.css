@@ -1,0 +1,13 @@
+/* Shared look for Lingon's own pages (popup, Statistics, Settings, What's new):
+   white, monochrome, hairline borders, no shadows. See docs/decisions.md. */
+@import "./styles.css";
+
+body {
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  color: #171717;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  text-underline-offset: 3px;
+}

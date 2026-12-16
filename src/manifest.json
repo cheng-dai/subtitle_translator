@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Lingon",
-  "version": "1.8",
-  "description": "Learn languages while watching with real-time translated subtitles",
-  "permissions": ["storage", "activeTab"],
+  "version": "2.0.1",
+  "description": "Swedish subtitles with your language underneath on SVT Play, UR Play and YouTube, translated right on your computer.",
+  "permissions": ["storage", "activeTab", "scripting"],
   "host_permissions": [
     "https://tuhpfbwxxwwvzctmvxuc.supabase.co/*",
     "https://*.svtplay.se/*",
@@ -11,6 +11,7 @@
     "https://*.urplay.se/*",
     "https://*.ur.se/*"
   ],
+  "optional_host_permissions": ["https://www.youtube.com/*"],
   "action": {
     "default_popup": "popup.html",
     "default_icon": {
@@ -22,7 +23,7 @@
   "content_scripts": [
     {
       "matches": ["https://*.svtplay.se/*", "https://*.urplay.se/*"],
-      "js": ["watch-tracker.js", "subtitle-explanations.js", "content.js"],
+      "js": ["watch-tracker.js", "content.js"],
       "css": ["content.css"],
       "run_at": "document_end"
     }

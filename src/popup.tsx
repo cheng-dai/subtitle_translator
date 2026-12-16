@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BarChart3, Settings } from "lucide-react";
 import LanguageSelector, { getLanguageName, selectClassName } from "@/components/LanguageSelector";
 import Changelog from "@/components/Changelog";
+import HolidayTree from "@/components/HolidayTree";
 import { getFeedbackUrl } from "@/data/feedback";
 import { hasYouTubeAccess, isYouTubeUrl, requestYouTubeAccess } from "@/data/youtube-access";
 import {
@@ -443,7 +444,7 @@ const Popup = () => {
       {showChangelog && <Changelog onClose={handleCloseChangelog} />}
 
       <header className="flex items-center justify-between border-b border-neutral-200 px-4 py-3">
-        <h1 className="text-sm font-medium">Lingon</h1>
+        <h1 className="flex items-center gap-1.5 text-sm font-medium">Lingon<HolidayTree /></h1>
         <nav aria-label="Lingon pages" className="flex items-center">
           <button
             type="button"

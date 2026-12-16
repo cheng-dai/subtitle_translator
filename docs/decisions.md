@@ -9,6 +9,17 @@ means Claude suggested it and the product owner agreed or did not object.
 
 ---
 
+## 2026-12-16: A small tree in the popup for the holidays
+
+From 1 December to Tjugondag Knut (13 January) a small drawn tree sits after
+"Lingon" in the popup header, in the confetti's green. It is decoration only
+(hidden from screen readers) and checks the date itself, because a shipped
+version can't be changed without another release; it comes back each
+December. Drawn rather than the 🎄 emoji, which looks different on every
+system.
+
+**Decided by:** the product owner (the tree); Claude (dates, drawing).
+
 ## 2026-12-16: After paying: one text page for every version, then Lingon's own page
 
 The `checkout-success` page (plain text: Supabase serves HTML from its own

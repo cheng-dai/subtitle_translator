@@ -171,6 +171,8 @@ const RESTORE_BUTTON_IDLE_MS = 3000;
 const watchedPlayers = new WeakSet();
 // Set by the background after an update; shown once above the subtitles.
 let updateNotice = null;
+// "downloading" or "failed" while the translation model is not ready yet.
+let translationModelStatus = null;
 
 function readUpdateNotice(value) {
   return value && typeof value === "object" && typeof value.version === "string" ? value : null;
@@ -754,6 +756,16 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       }
       return true;
     }
+    if (request.action === "translationModelStatus") {
+      translationModelStatus =
+        request.status === "downloading" || request.status === "failed" ? request : null;
+      const line = currentSubtitleContainer?.querySelector("[data-translated-subtitle-text]");
+      if (line && activeSubtitleCue) {
+        // A translation already on screen stays; only an empty line or an earlier note changes.
+        renderTranslationLine(currentSubtitleContainer, line.dataset.translationStatus === "true" ? "" : line.textContent);
+      }
+      return false;
+    }
     if (request.action === "refreshCurrentSubtitle") {
       activeSubtitleCue = null;
       // Force immediate refresh of current subtitle
@@ -1173,10 +1185,40 @@ function ensureSubtitleContent(container) {
   return textElement;
 }
 
+function getLanguageName(code) {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) || code;
+  } catch {
+    return code;
+  }
+}
+
+function describeTranslationModelStatus(status) {
+  const model = `the ${getLanguageName(status.sourceLanguage)} → ${getLanguageName(status.targetLanguage)} translation model`;
+  if (status.status === "failed") return `Couldn’t download ${model}. Check your connection.`;
+  return `Downloading ${model}… ${status.progress}%`;
+}
+
+// The translation line, or while the model downloads, a note saying so.
+function renderTranslationLine(container, translation) {
+  const line = ensureSubtitleContent(container);
+  const text = translation || (translationModelStatus ? describeTranslationModelStatus(translationModelStatus) : "");
+  if (line.textContent !== text) line.textContent = text;
+  if (!translation && translationModelStatus) {
+    line.dataset.translationStatus = "true";
+    line.lang = "en";
+  } else {
+    delete line.dataset.translationStatus;
+  }
+  return line;
+}
+
 function setTranslatedSubtitleText(container, text) {
   globalThis.LingonExplanations?.update(container, null);
   clearReplayFeedback(container);
-  ensureSubtitleContent(container).textContent = text;
+  const line = ensureSubtitleContent(container);
+  line.textContent = text;
+  delete line.dataset.translationStatus;
   container.querySelector("[data-original-subtitle-text]").textContent = "";
   container.querySelector("[data-subtitle-replay]").disabled = true;
   container.querySelector("[data-subtitle-slow-replay]").disabled = true;
@@ -1193,9 +1235,8 @@ function setBilingualSubtitleText(container, cue) {
   // Preserve selected text nodes when the same cue receives its translation.
   if (original.textContent !== cue.originalText) original.textContent = cue.originalText;
   original.lang = cue.sourceLanguage || "sv";
-  const translation = cue.translatedText || "";
-  if (translated.textContent !== translation) translated.textContent = translation;
   translated.lang = cue.targetLanguage || "en";
+  renderTranslationLine(container, cue.translatedText || "");
   const replayButton = container.querySelector("[data-subtitle-replay]");
   replayButton.disabled = false;
   replayButton.title = "Replay current subtitle";

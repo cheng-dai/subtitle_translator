@@ -90,7 +90,7 @@ function fixture({ stored = {}, href = "https://www.svtplay.se/video/example" } 
         onChanged: { addListener: (callback) => { context.storageChanged = callback; } },
       },
       runtime: {
-        onMessage: { addListener: noop },
+        onMessage: { addListener: (listener) => { context.messageListener = listener; } },
         sendMessage: (message, respond) => messages.push({ message, respond }),
       },
     },
@@ -410,5 +410,61 @@ describe("hiding the whole overlay", () => {
     await find("subtitle-hide").dispatch("click");
     runInContext("resetSubtitleSystem()", context);
     expect(player.children.some((child) => child.id === "lingon-show-subtitles")).toBe(false);
+  });
+});
+
+describe("translation model download", () => {
+  const downloading = {
+    action: "translationModelStatus", status: "downloading", progress: 42, sourceLanguage: "sv", targetLanguage: "en",
+  };
+
+  function showCue() {
+    const setup = fixture();
+    runInContext("handleTimeUpdate(testVideo, testContainer)", setup.context);
+    setup.messages.shift().respond(cue);
+    return setup;
+  }
+
+  test("shows download progress in the translation line, then the translation once it arrives", async () => {
+    const { context, find, messages } = showCue();
+    await settle();
+    context.messageListener(downloading, {}, noop);
+    const line = find("translated-subtitle-text");
+    expect(line.textContent).toBe("Downloading the Swedish → English translation model… 42%");
+    expect(line.dataset.translationStatus).toBe("true");
+    // The next cue, still without a translation, keeps the message.
+    messages.shift().respond(cue);
+    await settle();
+    expect(line.textContent).toBe("Downloading the Swedish → English translation model… 42%");
+
+    context.messageListener({ ...downloading, status: "ready" }, {}, noop);
+    expect(line.textContent).toBe("");
+    expect(line.dataset.translationStatus).toBeUndefined();
+  });
+
+  test("a translation replaces the message", async () => {
+    const { context, find, messages } = showCue();
+    await settle();
+    context.messageListener(downloading, {}, noop);
+    messages.shift().respond({ ...cue, translatedText: "Hello" });
+    await settle();
+    expect(find("translated-subtitle-text").textContent).toBe("Hello");
+    expect(find("translated-subtitle-text").dataset.translationStatus).toBeUndefined();
+    context.messageListener({ ...downloading, status: "ready" }, {}, noop);
+    expect(find("translated-subtitle-text").textContent).toBe("Hello");
+  });
+
+  test("says when the download failed", async () => {
+    const { context, find } = showCue();
+    await settle();
+    context.messageListener({ ...downloading, status: "failed" }, {}, noop);
+    expect(find("translated-subtitle-text").textContent)
+      .toBe("Couldn’t download the Swedish → English translation model. Check your connection.");
+  });
+
+  test("does not draw over an empty overlay between subtitles", () => {
+    const { context, find } = fixture();
+    context.messageListener(downloading, {}, noop);
+    expect(find("translated-subtitle-text").textContent).toBe("");
   });
 });

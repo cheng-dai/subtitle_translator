@@ -9,6 +9,27 @@ means Claude suggested it and the product owner agreed or did not object.
 
 ---
 
+## 2026-12-17: Say so in the overlay while a translation model downloads
+
+The first translation into a language makes Chrome download that language
+pair's model. Until now the overlay showed only the original line meanwhile,
+which looked broken. Now the translation line shows "Downloading the Swedish →
+English translation model… 42%" in a quieter style, and "Couldn't download …
+Check your connection." if the download fails. It only appears while a subtitle
+is on screen and the translation is shown; a translation replaces it. Cues that
+arrive during the download wait for it instead of starting their own.
+
+No "Download" button is needed: Chrome's docs say `Translator.create()` needs a
+user click when a model must be downloaded, but in a fresh Chrome 159 profile
+Lingon's background worker downloaded Swedish → English without one
+(`availability()` went from "downloadable" to "available").
+
+**Why:** the product owner asked whether new users are told why translation
+is not working yet; they were not.
+
+**Decided by:** the product owner (to add it); wording, placement and the
+click check proposed by Claude.
+
 ## 2026-12-16: A sage icon, drawn from the product owner's sketch
 
 The blue gradient icon with a sparkle and 文 is replaced (2.0.2) by 文 resting

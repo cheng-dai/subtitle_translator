@@ -47,6 +47,8 @@ that area to reset it to the bottom. Turn off the built-in subtitles in the SVT 
 player to prevent duplicates, then enable **Bilingual subtitles** in Lingon.
 Settings has a short **Good to know** list of tips. Both lines resize together;
 Swedish remains visible while translation loads or if translation fails.
+The first translation into a language makes Chrome download a translation model; until it is
+ready, the translation line shows the download progress.
 The controls under the subtitle are in two groups. On the left, **‹ ↺ ›** jumps to the
 previous line, replays the current one (↺, Replay), or jumps to the next line, and resumes playback.
 Track boundaries are disabled; navigation does not increase replay counts.

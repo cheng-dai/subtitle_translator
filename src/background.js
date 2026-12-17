@@ -478,6 +478,9 @@ function getLanguageCandidates(code) {
   return [...new Set([normalized, base])];
 }
 
+// Model loads in progress, per tab: { languages, promise }.
+const translatorLoads = new Map();
+
 async function initTranslator(tabId, targetLanguage = null, forceRecreate = false) {
   const state = await getTabState(tabId);
   const nextLanguage =
@@ -494,28 +497,69 @@ async function initTranslator(tabId, targetLanguage = null, forceRecreate = fals
     return false;
   }
 
+  // Cues that arrive while a model downloads wait for that download rather
+  // than each starting their own and reporting progress over one another.
+  const pending = translatorLoads.get(tabId);
+  if (pending?.languages === languages && !forceRecreate) return pending.promise;
+
+  const promise = loadTranslator(tabId, state, sourceLanguage, nextLanguage);
+  translatorLoads.set(tabId, { languages, promise });
+  try {
+    return await promise;
+  } finally {
+    if (translatorLoads.get(tabId)?.promise === promise) translatorLoads.delete(tabId);
+  }
+}
+
+
+async function loadTranslator(tabId, state, sourceLanguage, nextLanguage) {
+  const languages = `${sourceLanguage}>${nextLanguage}`;
+  // The first translation into a language downloads its model, which can take
+  // a minute; without a word the overlay just looks broken.
+  const announce = (status, extra = {}) =>
+    sendToTab(tabId, { action: "translationModelStatus", status, ...extra, sourceLanguage, targetLanguage: nextLanguage });
+  let downloading = false;
+
   state.translator = null;
   for (const candidateSource of getLanguageCandidates(sourceLanguage)) {
     for (const candidateTarget of getLanguageCandidates(nextLanguage)) {
       try {
+        const availability = await Translator.availability?.({
+          sourceLanguage: candidateSource,
+          targetLanguage: candidateTarget,
+        }).catch(() => null);
+        let progress = -1;
+        const reportProgress = (loaded) => {
+          const percent = Math.floor(Math.min(1, Math.max(0, Number(loaded) || 0)) * 100);
+          if (percent === progress) return;
+          progress = percent;
+          announce("downloading", { progress });
+        };
+        if (availability === "downloadable" || availability === "downloading") {
+          downloading = true;
+          reportProgress(0);
+        }
         const translator = await Translator.create({
           sourceLanguage: candidateSource,
           targetLanguage: candidateTarget,
           monitor(monitor) {
             monitor.addEventListener("downloadprogress", (event) => {
-              debugLog("Translator download progress:", event);
+              downloading = true;
+              reportProgress(event.loaded);
             });
           },
         });
         // Switching to a track in another language while the model loaded makes this one stale.
         if ((state.sourceLanguage || DEFAULT_SOURCE_LANGUAGE) !== sourceLanguage) {
           translator.destroy?.();
+          if (downloading) announce("cancelled");
           return false;
         }
         state.translator = translator;
         state.translatorLanguages = languages;
         state.targetLanguage = nextLanguage;
         await persistTabState(tabId);
+        if (downloading) announce("ready");
         return true;
       } catch (error) {
         debugLog("Translator unavailable for", candidateSource, candidateTarget, error);
@@ -525,6 +569,7 @@ async function initTranslator(tabId, targetLanguage = null, forceRecreate = fals
 
   console.error(`No translation model available for ${sourceLanguage} → ${nextLanguage}`);
   state.translatorLanguages = null;
+  if (downloading) announce("failed");
   return false;
 }
 

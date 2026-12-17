@@ -158,6 +158,17 @@
   color: #ffffff;
 }
 
+/* A note about the translation model, not a translation: quieter and not selectable. */
+#svt-english-subtitles [data-translated-subtitle-text][data-translation-status="true"] {
+  font-size: 0.85em;
+  font-style: italic;
+  color: rgba(255, 255, 255, 0.75);
+  font-variant-numeric: tabular-nums;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
 #svt-english-subtitles [data-subtitle-controls] {
   position: relative;
   display: flex;

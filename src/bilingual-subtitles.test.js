@@ -140,7 +140,7 @@ describe("bilingual cue responses", () => {
 
 function contentFixture(settings = {}) {
   const original = { textContent: "" };
-  const translated = { textContent: "" };
+  const translated = { textContent: "", dataset: {} };
   const rect = { top: 0, left: 0, right: 800, bottom: 600, width: 800, height: 600 };
   const container = {
     style: {}, dataset: {}, isConnected: true,

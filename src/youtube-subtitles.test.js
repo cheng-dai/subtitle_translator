@@ -84,6 +84,19 @@ describe("YouTube caption parsing", () => {
     ]);
   });
 
+  test("speaker changes marked >> start a new line with a dash, as on SVT", () => {
+    const { context } = backgroundFixture();
+    context.body = json3([
+      { tStartMs: 0, dDurationMs: 1000, segs: [{ utf8: ">> Har du sagt det till henne då?" }] },
+      { tStartMs: 1000, dDurationMs: 1000, segs: [{ utf8: "hela tiden eller? >> Jo, men jag" }] },
+      { tStartMs: 2000, dDurationMs: 1000, segs: [{ utf8: ">>" }] },
+    ]);
+    expect(runInContext("parseYouTubeCaptions(body)", context).map((cue) => cue.text)).toEqual([
+      "–Har du sagt det till henne då?",
+      "hela tiden eller?\n–Jo, men jag",
+    ]);
+  });
+
   test("ends rolling auto-generated lines when the next line starts", () => {
     const { context } = backgroundFixture();
     context.body = json3([
@@ -154,6 +167,78 @@ describe("YouTube caption tracks", () => {
     const cue = await runInContext("getCueForTime(1, 2)", context);
     expect(cue.sourceLanguage).toBe("fr");
     expect(cue.originalText).toBe("Bonjour");
+  });
+
+  // SVT's own YouTube uploads come with Swedish auto-generated captions labelled English.
+  const swedishLines = [
+    ">> Har du sagt det till henne då?", ">> Nej, jag vet inte vad jag ska säga.",
+    "Det låter lite tokigt.", "Och du tror ju inte på tomten.",
+  ];
+  const swedishTrack = json3(swedishLines.map((utf8, index) => ({
+    tStartMs: 1000 + index * 3000, dDurationMs: 2500, segs: [{ utf8 }],
+  })));
+  function mislabelledFixture(detection) {
+    const setup = backgroundFixture({
+      tabMessage: async () => ({ body: swedishTrack }),
+      state: { translator: { translate: async () => "stale" }, translatorLanguages: "en>zh-CN" },
+    });
+    const samples = [];
+    setup.context.LanguageDetector = {
+      create: async () => ({ detect: async (text) => { samples.push(text); return detection; } }),
+    };
+    setup.context.request = { videoId: `youtube:${VIDEO}`, subtitleUrl: `youtube-caption:?v=${VIDEO}&lang=en&kind=asr` };
+    return { ...setup, samples };
+  }
+
+  test("a track labelled English whose words are Swedish is translated from Swedish", async () => {
+    const { context, state, samples } = mislabelledFixture([{ detectedLanguage: "sv", confidence: 0.99 }]);
+    expect(await runInContext("handleLoadSubtitle(1, {}, request)", context)).toEqual({ loaded: true, subtitleCount: 4 });
+    expect(state.sourceLanguage).toBe("sv");
+    expect(state.translator).toBeNull();
+    expect((await runInContext("getCueForTime(1, 2)", context)).sourceLanguage).toBe("sv");
+    // Judged on the track's text as a whole: one short line is easily mistaken.
+    for (const line of swedishLines) expect(samples[0]).toContain(line.replace(">> ", ""));
+  });
+
+  test("keeps the track's label when the detector is unsure", async () => {
+    const { context, state } = mislabelledFixture([{ detectedLanguage: "no", confidence: 0.6 }]);
+    await runInContext("handleLoadSubtitle(1, {}, request)", context);
+    expect(state.sourceLanguage).toBe("en");
+  });
+
+  test("loading the same track again keeps the detected language throughout", async () => {
+    const { context, state } = mislabelledFixture([{ detectedLanguage: "sv", confidence: 0.99 }]);
+    await runInContext("handleLoadSubtitle(1, {}, request)", context);
+    const seen = [];
+    context.LanguageDetector = { create: async () => { seen.push(state.sourceLanguage); return { detect: async () => [] }; } };
+    await runInContext("handleLoadSubtitle(1, {}, request)", context);
+    expect(seen).toEqual(["sv"]);
+    expect(state.sourceLanguage).toBe("sv");
+  });
+
+  test("a track fetched when the first subtitle is asked for is checked too", async () => {
+    // The overlay can ask for a cue before the track has loaded, or after the
+    // service worker restarted; either fetches the track on the spot.
+    const { context, state } = mislabelledFixture([{ detectedLanguage: "sv", confidence: 0.99 }]);
+    Object.assign(state, { videoId: `youtube:${VIDEO}`, subtitleUrl: context.request.subtitleUrl, sourceLanguage: "en" });
+    const cue = await runInContext("getCueForTime(1, 2)", context);
+    expect(cue.sourceLanguage).toBe("sv");
+    expect(state.translator).toBeNull();
+  });
+
+  test("the track list names the language found in the words", async () => {
+    const { context } = mislabelledFixture([{ detectedLanguage: "sv", confidence: 0.99 }]);
+    await runInContext("handleLoadSubtitle(1, {}, request)", context);
+    context.chrome.tabs.sendMessage = async () => ({
+      tracks: [{ languageCode: "en", kind: "asr", name: "English (auto-generated)" }, { languageCode: "de", kind: "", name: "German" }],
+    });
+    const options = await runInContext(
+      `fetchSubtitleOptions(getVideoContextFromVideoId("youtube:${VIDEO}"), 1)`, context);
+    expect(options.map((option) => [option.label, option.language])).toEqual([
+      ["Swedish (auto-generated)", "sv"], ["German", "de"],
+    ]);
+    // The track is still the one YouTube knows as English.
+    expect(options[0].url).toBe(context.request.subtitleUrl);
   });
 
   test("SVT and UR tracks stay Swedish", () => {

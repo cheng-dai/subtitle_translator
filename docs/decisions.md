@@ -9,6 +9,28 @@ means Claude suggested it and the product owner agreed or did not object.
 
 ---
 
+## 2026-12-17: YouTube tracks: the words decide the language, not the label
+
+This amends "The subtitle language comes from the selected track"
+(2026-12-14). YouTube labels a track with the language the uploader set for
+the video, not the language of its words: SVT's trailer for "Bara sex" has
+only "English (auto-generated)" captions that are Swedish, so Lingon
+translated them as English and passed most words through untranslated. Now,
+when a YouTube track loads, Chrome's on-device language detector reads up to
+2,000 characters of it, and if it is at least 90% sure of another language,
+that language is the translation source. A single line is not enough
+(Swedish reads as Norwegian), so short tracks keep their label. SVT Play and
+UR Play tracks are not checked; they are always Swedish. The text never
+leaves the computer. The popup's track list then names the detected language
+("Swedish (auto-generated)"). YouTube's ">>" speaker-change marks become a new
+line starting with "–", the way SVT's own subtitles mark a new speaker, so they
+no longer show in both lines.
+
+**Why:** the product owner found Swedish YouTube subtitles "translated" into
+Chinese with only "till" changed.
+
+**Decided by:** the product owner reported it; the fix proposed by Claude.
+
 ## 2026-12-17: Say so in the overlay while a translation model downloads
 
 The first translation into a language makes Chrome download that language

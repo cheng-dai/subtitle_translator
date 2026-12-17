@@ -657,6 +657,20 @@ function parseWebVTT(vttContent, timeOffset = 0) {
 
 // YouTube "json3" captions. Auto-generated tracks roll: each line stays on
 // screen while the next one appears, so a line ends when the next one starts.
+// YouTube marks a change of speaker with ">>"; SVT's subtitles start the new
+// speaker's line with a dash, which reads better and translates cleanly.
+function markSpeakerChanges(text) {
+  if (!text.includes(">>")) return text;
+  return text
+    .split(">>")
+    .map((part, index) => {
+      const words = part.trim();
+      return words && index > 0 ? `–${words}` : words;
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
 function parseYouTubeCaptions(body) {
   if (typeof body !== "string" || !body.trim()) return [];
   if (body.trimStart().startsWith("WEBVTT")) return parseWebVTT(body);
@@ -671,7 +685,7 @@ function parseYouTubeCaptions(body) {
   const cues = [];
   for (const event of data?.events || []) {
     if (!Array.isArray(event.segs) || !Number.isFinite(event.tStartMs)) continue;
-    const text = event.segs
+    let text = event.segs
       .map((segment) => segment?.utf8 || "")
       .join("")
       .replace(/\u200b/g, "")
@@ -679,6 +693,7 @@ function parseYouTubeCaptions(body) {
       .map((line) => line.replace(/\s+/g, " ").trim())
       .filter(Boolean)
       .join("\n");
+    text = markSpeakerChanges(text);
     if (!text) continue;
     const startTime = event.tStartMs / 1000;
     const duration = Number.isFinite(event.dDurationMs) ? event.dDurationMs : 0;
@@ -737,6 +752,60 @@ function toYouTubeSubtitleOptions(videoId, tracks) {
       language: track.languageCode,
       kind: track.kind === "asr" ? "asr" : "",
     }));
+}
+
+// YouTube labels a track with the language the uploader set for the video, not
+// the language of its words: SVT's uploads carry Swedish auto-generated captions
+// labelled English. One line is easily mistaken (Swedish reads as Norwegian), so
+// the detector sees a stretch of the track and only a confident answer counts.
+const LANGUAGE_SAMPLE_MAX_CHARS = 2000;
+const LANGUAGE_SAMPLE_MIN_CHARS = 80;
+const LANGUAGE_MIN_CONFIDENCE = 0.9;
+
+async function detectSubtitleLanguage(subtitles, labelledLanguage) {
+  if (typeof LanguageDetector === "undefined") return labelledLanguage;
+  const sample = subtitles
+    .map((cue) => cue.text.replace(/>>/g, " "))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, LANGUAGE_SAMPLE_MAX_CHARS);
+  if (sample.length < LANGUAGE_SAMPLE_MIN_CHARS) return labelledLanguage;
+  try {
+    const detector = await LanguageDetector.create();
+    const [best] = await detector.detect(sample);
+    detector.destroy?.();
+    if (
+      best?.detectedLanguage &&
+      best.detectedLanguage !== "und" &&
+      best.confidence >= LANGUAGE_MIN_CONFIDENCE &&
+      getBaseLanguage(best.detectedLanguage) !== getBaseLanguage(labelledLanguage)
+    ) {
+      return best.detectedLanguage;
+    }
+  } catch (error) {
+    debugLog("Language detection failed", error);
+  }
+  return labelledLanguage;
+}
+
+// A track whose words turned out to be in another language is listed under
+// that language; its URL still names the track YouTube knows.
+function relabelDetectedTrack(option, detectedLanguage) {
+  if (!detectedLanguage || getBaseLanguage(detectedLanguage) === getBaseLanguage(option.language)) {
+    return option;
+  }
+  let name = detectedLanguage;
+  try {
+    name = new Intl.DisplayNames(["en"], { type: "language" }).of(detectedLanguage) || detectedLanguage;
+  } catch {
+    // Keep the code as the name.
+  }
+  return {
+    ...option,
+    language: detectedLanguage,
+    label: option.kind === "asr" ? `${name} (auto-generated)` : name,
+  };
 }
 
 function getSubtitleSourceLanguage(subtitleUrl, subtitleOptions = []) {
@@ -804,7 +873,9 @@ async function fetchSubtitleOptions(videoContext, tabId) {
       action: "getYouTubeCaptionTracks",
       videoId: videoContext.providerVideoId,
     });
-    return toYouTubeSubtitleOptions(videoContext.providerVideoId, response?.tracks || []);
+    const options = toYouTubeSubtitleOptions(videoContext.providerVideoId, response?.tracks || []);
+    const detected = tabId == null ? {} : (await getTabState(tabId)).trackLanguages || {};
+    return options.map((option) => relabelDetectedTrack(option, detected[option.url]));
   }
 
   if (videoContext.provider === "urplay") {
@@ -1016,13 +1087,37 @@ async function prefetchNextSubtitles(tabId, currentIndex, count) {
   }
 }
 
+// A track and the language of its words, found out before either is stored,
+// so that no cue is translated from YouTube's label first.
+async function fetchSubtitleTrack(subtitleUrl, tabId, labelledLanguage) {
+  const subtitles = await fetchSubtitle(subtitleUrl, tabId);
+  const sourceLanguage = parseYouTubeCaptionUrl(subtitleUrl)
+    ? await detectSubtitleLanguage(subtitles, labelledLanguage)
+    : labelledLanguage;
+  return { subtitles, sourceLanguage };
+}
+
+function useSubtitleTrack(state, subtitleUrl, { subtitles, sourceLanguage }) {
+  state.subtitles = subtitles;
+  if (parseYouTubeCaptionUrl(subtitleUrl)) {
+    state.trackLanguages = { ...state.trackLanguages, [subtitleUrl]: sourceLanguage };
+  }
+  if (sourceLanguage !== state.sourceLanguage) {
+    Object.assign(state, { sourceLanguage, translator: null, translatorLanguages: null });
+  }
+}
+
 async function ensureSubtitlesLoaded(tabId) {
   const state = await getTabState(tabId);
   if (state.subtitles.length > 0 || !state.subtitleUrl) {
     return state;
   }
 
-  state.subtitles = await fetchSubtitle(state.subtitleUrl, tabId);
+  const subtitleUrl = state.subtitleUrl;
+  const track = await fetchSubtitleTrack(subtitleUrl, tabId, state.sourceLanguage || DEFAULT_SOURCE_LANGUAGE);
+  // The user may have picked another track meanwhile.
+  if (state.subtitleUrl !== subtitleUrl) return state;
+  useSubtitleTrack(state, subtitleUrl, track);
   await persistTabState(tabId);
   return state;
 }
@@ -1121,7 +1216,10 @@ async function handleLoadSubtitle(tabId, sender, request) {
   const state = await getTabState(tabId);
   const sourceChanged =
     videoContext.videoId !== state.videoId || subtitleUrl !== state.subtitleUrl;
-  const sourceLanguage = getSubtitleSourceLanguage(subtitleUrl, state.subtitleOptions);
+  // The same track keeps the language detected when it was first loaded.
+  const sourceLanguage = sourceChanged
+    ? getSubtitleSourceLanguage(subtitleUrl, state.subtitleOptions)
+    : state.sourceLanguage || getSubtitleSourceLanguage(subtitleUrl, state.subtitleOptions);
   const languageChanged = sourceLanguage !== state.sourceLanguage;
 
   await updateTabState(tabId, {
@@ -1133,8 +1231,10 @@ async function handleLoadSubtitle(tabId, sender, request) {
     ...(languageChanged ? { translator: null, translatorLanguages: null } : {}),
   });
 
-  const subtitles = await fetchSubtitle(subtitleUrl, tabId);
-  await updateTabState(tabId, { subtitles });
+  const track = await fetchSubtitleTrack(subtitleUrl, tabId, sourceLanguage);
+  useSubtitleTrack(state, subtitleUrl, track);
+  await persistTabState(tabId);
+  const { subtitles } = track;
 
   if (subtitles.length === 0) {
     return { loaded: false, error: "No subtitles found" };

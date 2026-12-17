@@ -24,7 +24,10 @@ to youtube.com and the page reloads with Lingon. Settings → YouTube turns it o
 Lingon also works on YouTube watch pages (`youtube.com/watch` and `/live`) in any
 language that has captions, including auto-generated ones. The subtitle's language
 comes from the selected track, and translation uses that language as the source
-(SVT Play and UR Play remain Swedish). When the captions are already in the chosen
+(SVT Play and UR Play remain Swedish). YouTube sometimes labels a track with the
+wrong language, so Lingon checks the words on the computer and goes by them when it
+is sure, and lists the track under that language. YouTube's ">>" speaker-change marks
+are shown as a new line starting with a dash, as on SVT Play. When the captions are already in the chosen
 translation language, only the original line is shown. Lingon prefers human
 captions in the spoken language, then auto-generated captions, and hides YouTube's
 own caption window while it shows subtitles. Overlays pause during ads.

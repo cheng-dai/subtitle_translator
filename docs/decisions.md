@@ -9,6 +9,22 @@ means Claude suggested it and the product owner agreed or did not object.
 
 ---
 
+## 2026-12-17: A What's new link at the bottom of the popup
+
+The popup ends with a footer line, "Lingon 2.0.4 · What's new", styled like
+the Settings footer and shown to everyone. The link opens the What's new page
+and, like reading the notes panel, clears the NEW badge and the update note.
+Nothing opens by itself, and new installs still get no badge or note; the
+notes stay written for people updating, with no separate welcome message.
+
+**Why:** new installs had no way to What's new except the Settings footer.
+The product owner wants new users to see that Lingon is actively worked on.
+A header icon was considered (less noticed, no version) and so was opening
+the notes on a first visit (in the way, and the notes talk about changes).
+
+**Decided by:** the product owner (the link, its place in the popup); the
+footer form proposed by Claude.
+
 ## 2026-12-17: YouTube tracks: the words decide the language, not the label
 
 This amends "The subtitle language comes from the selected track"

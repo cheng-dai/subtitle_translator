@@ -115,7 +115,8 @@ review, next to a feedback link; **Not now** asks again only once, after 60 days
 always has **Rate Lingon** and **Send feedback**.
 
 Open the extension popup and select the **chart icon** for Statistics or the
-**gear icon** for Settings. Statistics focuses on listening time, practice streaks,
+**gear icon** for Settings. The popup's last line shows the version and a **What's new**
+link to the latest release notes. Statistics focuses on listening time, practice streaks,
 and sentence replays. Both replay buttons contribute to one count after playback
 successfully starts. View daily counts in the 14-day chart and per-programme counts
 in recent practice. Replay counts start with this update; earlier replays are unavailable.

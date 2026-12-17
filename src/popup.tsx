@@ -5,6 +5,7 @@ import LanguageSelector, { getLanguageName, selectClassName } from "@/components
 import Changelog from "@/components/Changelog";
 import HolidaySnow from "@/components/HolidaySnow";
 import HolidayTree from "@/components/HolidayTree";
+import PopupFooter from "@/components/PopupFooter";
 import { getFeedbackUrl } from "@/data/feedback";
 import { hasYouTubeAccess, isYouTubeUrl, requestYouTubeAccess } from "@/data/youtube-access";
 import {
@@ -220,6 +221,13 @@ const Popup = () => {
 
   const openPage = async (page: "dashboard.html" | "settings.html") => {
     await chrome.tabs.create({ url: chrome.runtime.getURL(page) });
+    window.close();
+  };
+
+  // The background opens the page and clears the badge and update note, as
+  // reading the notes panel does. Closing doesn't wait for it to answer.
+  const openWhatsNew = () => {
+    void chrome.runtime.sendMessage({ action: "openWhatsNew" }).catch(() => undefined);
     window.close();
   };
 
@@ -641,6 +649,8 @@ const Popup = () => {
           </section>
         )}
       </div>
+
+      <PopupFooter version={chrome.runtime.getManifest().version} onOpenWhatsNew={openWhatsNew} />
     </div>
   );
 };

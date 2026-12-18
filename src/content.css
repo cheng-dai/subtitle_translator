@@ -195,6 +195,11 @@
   justify-self: start;
 }
 
+/* ‹ ❚❚ › are three separate buttons, spaced so each is easy to hit. */
+#svt-english-subtitles [data-subtitle-navigation] {
+  gap: 6px;
+}
+
 #svt-english-subtitles [data-subtitle-tools] {
   gap: 8px;
   justify-self: end;
@@ -224,13 +229,10 @@
   pointer-events: auto;
 }
 
-/* ‹ ❚❚ › form one segmented control of equal icon buttons, and ↺ and
-   ↺ 0.75× another. */
+/* ↺ and ↺ 0.75× form one segmented control. */
 #svt-english-subtitles [data-subtitle-controls] [data-subtitle-play-pause] {
   min-width: 34px;
   padding: 0 7px;
-  margin-left: -1px;
-  border-radius: 0;
   font-size: 12px;
   letter-spacing: 1px;
 }
@@ -511,14 +513,6 @@
   font-size: 18px;
 }
 
-#svt-english-subtitles [data-subtitle-controls] [data-subtitle-previous] {
-  border-radius: 8px 0 0 8px;
-}
-
-#svt-english-subtitles [data-subtitle-controls] [data-subtitle-next] {
-  margin-left: -1px;
-  border-radius: 0 8px 8px 0;
-}
 
 #svt-english-subtitles [data-subtitle-controls] [data-subtitle-previous]:disabled,
 #svt-english-subtitles [data-subtitle-controls] [data-subtitle-replay]:disabled,

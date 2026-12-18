@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lingon",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "description": "Swedish subtitles with your language underneath on SVT Play, UR Play and YouTube, translated right on your computer.",
   "permissions": ["storage", "activeTab", "scripting"],
   "host_permissions": [

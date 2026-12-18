@@ -986,10 +986,11 @@ function ensureSubtitleContent(container) {
   const replayStatus = container.querySelector("[data-subtitle-replay-status]");
   const previousButton = container.querySelector("[data-subtitle-previous]");
   const nextButton = container.querySelector("[data-subtitle-next]");
+  const playPauseButton = container.querySelector("[data-subtitle-play-pause]");
   const translationToggle = container.querySelector("[data-subtitle-translation-toggle]");
   const hideButton = container.querySelector("[data-subtitle-hide]");
 
-  if (!originalElement || !textElement || !resizeHandle || !replayButton || !slowButton || !replayStatus || !previousButton || !nextButton || !translationToggle || !hideButton || !container.querySelector("[data-subtitle-text-pair]")) {
+  if (!originalElement || !textElement || !resizeHandle || !replayButton || !slowButton || !replayStatus || !previousButton || !nextButton || !playPauseButton || !translationToggle || !hideButton || !container.querySelector("[data-subtitle-text-pair]")) {
     clearReplayFeedback(container);
     container.replaceChildren();
 
@@ -1030,8 +1031,9 @@ function ensureSubtitleContent(container) {
     controls.dataset.subtitleControls = "true";
     controls.setAttribute("role", "group");
     controls.setAttribute("aria-label", "Subtitle controls");
-    // Left: move between sentences and repeat one (‹ Replay ›).
-    // Right: slow replay, display options and Explain.
+    // Left: replay, normal and slow. Centre: ‹ play/pause ›, like a media
+    // player, so pausing to read needs no trip to the player's own bar, which
+    // SVT and UR hide. Right: Explain.
     const navigation = document.createElement("div");
     navigation.dataset.subtitleNavigation = "true";
     const tools = document.createElement("div");
@@ -1085,13 +1087,29 @@ function ensureSubtitleContent(container) {
       });
       return button;
     };
+    const playPause = document.createElement("button");
+    playPause.type = "button";
+    playPause.dataset.subtitlePlayPause = "true";
+    keepFromPlayer(playPause);
+    playPause.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const video = currentVideo;
+      if (!video) return;
+      if (video.paused) {
+        // A click is a user gesture, so autoplay rules allow this; a player
+        // that refuses anyway keeps its own state and the button follows it.
+        Promise.resolve(video.play()).catch((error) => console.warn("Unable to play the video:", error));
+      } else {
+        video.pause();
+      }
+      syncPlayPauseButton();
+    });
     navigation.appendChild(makeNavigationButton("previous"));
-    navigation.appendChild(makeReplayButton(false));
+    navigation.appendChild(playPause);
     navigation.appendChild(makeNavigationButton("next"));
-    // Replaying slowly belongs with the other replay controls, on the left.
     const playback = document.createElement("div");
     playback.dataset.subtitlePlayback = "true";
-    playback.appendChild(navigation);
+    playback.appendChild(makeReplayButton(false));
     playback.appendChild(makeReplayButton(true));
 
     const translationButton = document.createElement("button");
@@ -1113,6 +1131,7 @@ function ensureSubtitleContent(container) {
     status.setAttribute("aria-live", "polite");
     status.setAttribute("aria-atomic", "true");
     controls.appendChild(playback);
+    controls.appendChild(navigation);
     controls.appendChild(tools);
     controls.appendChild(status);
     container.appendChild(controls);
@@ -1180,9 +1199,33 @@ function ensureSubtitleContent(container) {
     corner.appendChild(translationButton);
     corner.appendChild(minimize);
     container.appendChild(corner);
+    syncPlayPauseButton(container);
   }
 
   return textElement;
+}
+
+const PLAY_ICON = "\u25B6\uFE0E"; // ▶ drawn as text, not as an emoji
+const PAUSE_ICON = "\u275A\u275A"; // ❚❚
+
+// The button shows what a click will do, and follows the video however it was
+// played or paused: the player's own bar, a keyboard shortcut, or a replay.
+function syncPlayPauseButton(container = currentSubtitleContainer) {
+  const button = container?.querySelector("[data-subtitle-play-pause]");
+  if (!button) return;
+  button.disabled = !currentVideo;
+  const label = currentVideo?.paused ? "Play" : "Pause";
+  button.textContent = label === "Play" ? PLAY_ICON : PAUSE_ICON;
+  button.title = label;
+  button.setAttribute("aria-label", label);
+}
+
+// Media events don't bubble, so a capturing listener hears every video's
+// without following the player as it swaps or replaces its <video>.
+for (const eventName of ["play", "pause"]) {
+  document.addEventListener(eventName, (event) => {
+    if (event.target === currentVideo) syncPlayPauseButton();
+  }, true);
 }
 
 function getLanguageName(code) {
@@ -1415,6 +1458,7 @@ async function initializeSubtitleSystem(subtitleUrl = null) {
       video.addEventListener("timeupdate", timeUpdateHandler);
       ensureSubtitleIsInsideVideo(video, existingContainer);
       applySubtitleVisibility();
+      syncPlayPauseButton();
 
       return true;
     }
@@ -1468,6 +1512,7 @@ async function initializeSubtitleSystem(subtitleUrl = null) {
       currentSubtitleContainer = subtitleContainer;
       observeSubtitleVideoSize(video);
       applySubtitleVisibility();
+      syncPlayPauseButton();
 
       // Create and store the time update handler
       timeUpdateHandler = () => handleTimeUpdate(video, subtitleContainer);

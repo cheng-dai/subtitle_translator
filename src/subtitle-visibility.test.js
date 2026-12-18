@@ -65,9 +65,19 @@ function fixture({ stored = {}, href = "https://www.svtplay.se/video/example" } 
   const messages = [];
   const location = { href, hostname: new URL(href).hostname };
   const player = element();
+  const documentListeners = [];
+  // Like a real <video>: play() and pause() change paused and fire an event
+  // that does not bubble, so only capturing document listeners hear it.
   const video = {
-    currentTime: 2, isConnected: true, parentElement: player, closest: () => player,
+    currentTime: 2, isConnected: true, parentElement: player, closest: () => player, paused: false,
     getBoundingClientRect: () => ({ top: 0, left: 0, right: 800, bottom: 450, width: 800, height: 450 }),
+    play() { this.paused = false; this.fire("play"); return Promise.resolve(); },
+    pause() { this.paused = true; this.fire("pause"); },
+    fire(name) {
+      for (const entry of documentListeners) {
+        if (entry.name === name && entry.capture) entry.handler({ type: name, target: video });
+      }
+    },
   };
   const context = createContext({
     console: quietConsole, URL, location, crypto,
@@ -77,7 +87,8 @@ function fixture({ stored = {}, href = "https://www.svtplay.se/video/example" } 
     Node: { ELEMENT_NODE: 1 },
     document: {
       body: {}, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
-      addEventListener: noop, createElement: element,
+      addEventListener: (name, handler, capture) => documentListeners.push({ name, handler, capture }),
+      createElement: element,
     },
     window: { location, innerWidth: 1280, addEventListener: noop },
     chrome: {
@@ -102,11 +113,11 @@ function fixture({ stored = {}, href = "https://www.svtplay.se/video/example" } 
   runInContext("ensureSubtitleContent(testContainer)", context);
   player.appendChild(container);
   runInContext(
-    "currentVideo = testVideo; currentSubtitleContainer = testContainer; applySubtitleVisibility()",
+    "currentVideo = testVideo; currentSubtitleContainer = testContainer; applySubtitleVisibility(); syncPlayPauseButton()",
     context,
   );
   const find = (name) => container.querySelector(`[data-${name}]`);
-  return { context, container, player, storage, writes, messages, find };
+  return { context, container, player, video, storage, writes, messages, find };
 }
 
 const cue = {
@@ -115,17 +126,21 @@ const cue = {
 };
 
 describe("subtitle control layout", () => {
-  test("replay sits between previous and next, slow replay follows on the left, Explain on the right", () => {
+  test("replay on the left, previous, play/pause and next in the centre, Explain on the right", () => {
     const { container, find } = fixture();
+    const controls = find("subtitle-controls");
+    const playback = find("subtitle-playback");
     const navigation = find("subtitle-navigation");
     const tools = find("subtitle-tools");
-    expect(navigation.children.map((button) => button.textContent)).toEqual(["‹", "↺", "›"]);
+    expect(controls.children.slice(0, 3)).toEqual([playback, navigation, tools]);
+    expect(playback.children.map((button) => button.textContent)).toEqual(["↺", "↺ 0.75×"]);
     expect(find("subtitle-replay").attributes["aria-label"]).toBe("Replay current subtitle");
-    // All replay controls on the left: ‹ ↺ › then ↺ 0.75×. Explain (attached
-    // by its own script) is the only thing on the right.
-    const playback = find("subtitle-playback");
-    expect(playback.children[0]).toBe(navigation);
-    expect(playback.children[1].textContent).toBe("↺ 0.75×");
+    expect(navigation.children.map((button) => button.dataset)).toEqual([
+      expect.objectContaining({ subtitlePrevious: "true" }),
+      expect.objectContaining({ subtitlePlayPause: "true" }),
+      expect.objectContaining({ subtitleNext: "true" }),
+    ]);
+    // Explain (attached by its own script) is the only thing on the right.
     expect(tools.children).toHaveLength(0);
     // The display controls share the overlay's top-right corner.
     const corner = find("subtitle-corner");
@@ -133,6 +148,44 @@ describe("subtitle control layout", () => {
     expect(corner.children.map((button) => button.textContent)).toEqual(["文A", "−"]);
     const hide = find("subtitle-hide");
     expect(hide.attributes["aria-label"]).toBe("Hide subtitles");
+  });
+});
+
+describe("play and pause in the subtitles", () => {
+  test("pauses a playing video and plays it again", async () => {
+    const { video, find } = fixture();
+    const button = find("subtitle-play-pause");
+    expect(button.disabled).toBe(false);
+    expect(button.attributes["aria-label"]).toBe("Pause");
+    await button.dispatch("click");
+    expect(video.paused).toBe(true);
+    expect(button.attributes["aria-label"]).toBe("Play");
+    expect(button.title).toBe("Play");
+    await button.dispatch("click");
+    expect(video.paused).toBe(false);
+    expect(button.attributes["aria-label"]).toBe("Pause");
+  });
+
+  test("follows play and pause from the player's own controls", () => {
+    const { video, find } = fixture();
+    const button = find("subtitle-play-pause");
+    const playingIcon = button.textContent;
+    video.pause();
+    expect(button.attributes["aria-label"]).toBe("Play");
+    expect(button.textContent).not.toBe(playingIcon);
+    video.play();
+    expect(button.attributes["aria-label"]).toBe("Pause");
+    expect(button.textContent).toBe(playingIcon);
+  });
+
+  test("stays usable while there is no subtitle to move between", () => {
+    const { context, find } = fixture();
+    context.testCue = cue;
+    runInContext("setBilingualSubtitleText(testContainer, testCue)", context);
+    expect(find("subtitle-previous").disabled).toBe(true);
+    expect(find("subtitle-play-pause").disabled).toBe(false);
+    runInContext("setTranslatedSubtitleText(testContainer, 'Loading')", context);
+    expect(find("subtitle-play-pause").disabled).toBe(false);
   });
 });
 

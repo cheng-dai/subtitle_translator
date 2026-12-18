@@ -9,6 +9,26 @@ means Claude suggested it and the product owner agreed or did not object.
 
 ---
 
+## 2026-12-18: Play/pause in the subtitle controls, centred with ‹ and ›
+
+The controls row has three groups: ↺ and ↺ 0.75× on the left, ‹ play/pause ›
+in the centre, Explain on the right. Play/pause shows what a click will do (❚❚
+while playing, ▶ while paused) and follows the video however it was paused.
+The centre group stays under the middle of the subtitle, whatever is on either
+side.
+
+**Why:** people studying pause often to read a line, and on SVT Play and UR
+Play the player's own play button sits in a bar that hides itself. ‹ ❚❚ › is
+the shape people know from media players.
+
+This keeps the controls always visible in the box, the opposite direction to
+the parked "All controls outside the box" idea in `docs/ideas.md`; that idea
+now has to make room for play/pause if it is picked up.
+
+**Decided by:** the product owner (play/pause at the bottom centre between ‹
+and ›, in 2.0.6); Claude (↺ and ↺ 0.75× together on the left, icons and
+labels).
+
 ## 2026-12-18: Chrome asks for YouTube access on YouTube pages
 
 Until YouTube access is granted, the background adds Chrome's site access

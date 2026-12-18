@@ -54,11 +54,12 @@ Settings has a short **Good to know** list of tips. Both lines resize together;
 Swedish remains visible while translation loads or if translation fails.
 The first translation into a language makes Chrome download a translation model; until it is
 ready, the translation line shows the download progress.
-The controls under the subtitle are in two groups. On the left, **‹ ↺ ›** jumps to the
-previous line, replays the current one (↺, Replay), or jumps to the next line, and resumes playback.
-Track boundaries are disabled; navigation does not increase replay counts.
-Next to them, **↺ 0.75×** replays at 0.75× and restores the player's previous speed when
-the sentence ends or playback is interrupted.
+The controls under the subtitle are in three groups. On the left, **↺** replays the current line
+and **↺ 0.75×** replays it at 0.75×, restoring the player's previous speed when the sentence ends
+or playback is interrupted. In the centre, **‹ ❚❚ ›** jumps to the previous line, pauses or plays
+the video, or jumps to the next line; jumping resumes playback. Play/pause follows the video however
+it was paused, including from the player's own controls. Track boundaries are disabled; navigation
+does not increase replay counts. Explain, when it is on, sits on the right.
 Two display controls sit on the subtitle block's top-right corner, shown while you hover over or
 focus the block: **文A** shows or hides the translation line, and **−** hides the subtitles.
 文A has a line through it while the translation is hidden. Other buttons are white when available

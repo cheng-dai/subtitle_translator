@@ -1373,6 +1373,7 @@ function handleTimeUpdate(video, subtitleContainer) {
 
 // Function to initialize subtitle system
 async function initializeSubtitleSystem(subtitleUrl = null) {
+  cancelVideoRetry();
   try {
     const video = getActiveVideoElement();
     if (!video) {
@@ -1382,6 +1383,7 @@ async function initializeSubtitleSystem(subtitleUrl = null) {
     // Wait for video to be ready (has metadata and duration)
     if (!(await waitForVideoReady(video))) {
       console.log("Video not ready after waiting");
+      retryWhenVideoLoads(video);
       return false;
     }
     currentVideoId = getVideoIdFromUrl(window.location.href);
@@ -1529,6 +1531,34 @@ async function initializeSubtitleSystem(subtitleUrl = null) {
   }
 }
 
+// UR Play's player loads nothing until play is pressed, often long after the
+// wait above has given up, and no new <video> appears to start another try.
+// Only the latest attempt may retry: the popup starts attempts of its own, and
+// two running at once would build two overlays.
+let pendingVideoRetry = null;
+
+function cancelVideoRetry() {
+  if (!pendingVideoRetry) return;
+  pendingVideoRetry.video.removeEventListener("loadedmetadata", pendingVideoRetry.retry);
+  pendingVideoRetry = null;
+}
+
+function retryWhenVideoLoads(video) {
+  cancelVideoRetry();
+  const retry = () => {
+    pendingVideoRetry = null;
+    chrome.storage.local.get(["subtitlesEnabled"], (result) => {
+      if (chrome.runtime.lastError || !result?.subtitlesEnabled) return;
+      if (subtitleInitializationInProgress || !detectVideoPage()) return;
+      if (getActiveVideoElement() !== video) return;
+      if (document.getElementById("svt-english-subtitles")) return;
+      initializeSubtitleSystemForCurrentVideo();
+    });
+  };
+  pendingVideoRetry = { video, retry };
+  video.addEventListener("loadedmetadata", retry, { once: true });
+}
+
 // Function to wait for video to be ready
 async function waitForVideoReady(video, timeout = 5000) {
   return new Promise((resolve) => {
@@ -1572,6 +1602,7 @@ function resetSubtitleSystem() {
   subtitleSizeObserver = null;
   if (currentSubtitleContainer) clearReplayFeedback(currentSubtitleContainer);
   finishSlowReplay();
+  cancelVideoRetry();
   subtitleRequestVersion += 1;
   activeSubtitleCue = null;
   console.log("resetting subtitle system");

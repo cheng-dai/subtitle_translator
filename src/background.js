@@ -260,8 +260,34 @@ async function syncYouTubeAccess() {
   }
 }
 
+// Chrome shows a site access request only on pages matching its pattern, so
+// every tab can get one without Lingon reading tab URLs (that would need a
+// permission that warns about browsing history). People who open YouTube then
+// see Lingon asking, instead of having to find the popup's Enable button.
+async function askForYouTubeAccess(tabId) {
+  try {
+    if (await chrome.permissions.contains({ origins: YOUTUBE_ORIGINS })) return;
+    const { youtubeAccessDeclined } = await chrome.storage.local.get("youtubeAccessDeclined");
+    if (youtubeAccessDeclined) return;
+    await chrome.permissions.addHostAccessRequest({ tabId, pattern: YOUTUBE_ORIGINS[0] });
+  } catch (error) {
+    // Chrome refuses repeats in quick succession and hosts Lingon already has.
+    debugLog("No YouTube access request for tab", tabId, error);
+  }
+}
+
+async function askForYouTubeAccessInOpenTabs() {
+  try {
+    const tabs = await chrome.tabs.query({});
+    await Promise.all(tabs.map((tab) => askForYouTubeAccess(tab.id)));
+  } catch (error) {
+    debugLog("Unable to ask for YouTube access in open tabs", error);
+  }
+}
+
 async function handleYouTubeAccessGranted(permissions) {
   if (!permissions?.origins?.some(isYouTubeUrl)) return;
+  await chrome.storage.local.set({ youtubeAccessDeclined: false });
   if (!(await syncYouTubeAccess())) return;
   // The page someone enabled YouTube from needs a reload to load Lingon.
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -1434,6 +1460,7 @@ function releaseOf(version = "") {
 chrome.runtime.onInstalled.addListener((details) => {
   ensureLicensingIdentity();
   void syncYouTubeAccess();
+  void askForYouTubeAccessInOpenTabs();
   if (details.reason === "install") {
     chrome.storage.local.remove("updateNotice");
     chrome.storage.local.set({
@@ -1466,14 +1493,23 @@ chrome.runtime.onInstalled.addListener((details) => {
 chrome.permissions.onAdded.addListener((permissions) => {
   void handleYouTubeAccessGranted(permissions);
 });
-chrome.permissions.onRemoved.addListener(() => {
+chrome.permissions.onRemoved.addListener((permissions) => {
+  // Someone who turned YouTube off is not asked again until they turn it on.
+  if (permissions?.origins?.some(isYouTubeUrl)) {
+    void chrome.storage.local.set({ youtubeAccessDeclined: true });
+  }
   void syncYouTubeAccess();
+});
+
+chrome.runtime.onStartup?.addListener(() => {
+  void askForYouTubeAccessInOpenTabs();
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.url || changeInfo.status === "complete") {
     void activatePurchaseFromUrl(changeInfo.url || tab.url || "", tabId);
   }
+  if (changeInfo.status === "complete") void askForYouTubeAccess(tabId);
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {

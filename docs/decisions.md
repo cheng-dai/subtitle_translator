@@ -9,6 +9,25 @@ means Claude suggested it and the product owner agreed or did not object.
 
 ---
 
+## 2026-12-18: Chrome asks for YouTube access on YouTube pages
+
+Until YouTube access is granted, the background adds Chrome's site access
+request (`chrome.permissions.addHostAccessRequest`, pattern
+`https://www.youtube.com/*`) to every tab that finishes loading, and to every
+open tab on install, update and browser start. Chrome only shows it on YouTube
+pages, so Lingon needs no tab URLs. Allow grants the same permission as the
+popup's Enable button. Turning YouTube off (Settings or Chrome's site access)
+sets `youtubeAccessDeclined`, and Lingon stops asking until it is turned on
+again. Chrome's refusals (rate limiting, "already has access") are ignored.
+
+**Why:** people opening YouTube saw nothing happen and never found the popup's
+"Enable on YouTube" card. A one-time note in the SVT/UR overlay (reaches only
+SVT/UR users) and a page opened after install (against the "no welcome
+message" decision of 2026-12-17) were considered.
+
+**Decided by:** the product owner (Chrome's request over the other two); the
+declined flag and when the request is added proposed by Claude.
+
 ## 2026-12-17: A What's new link at the bottom of the popup
 
 The popup ends with a footer line, "Lingon 2.0.4 · What's new", styled like

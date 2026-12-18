@@ -17,9 +17,11 @@ A Chrome extension that automatically detects videos on SVT Play and provides En
 
 ## YouTube
 
-YouTube is opt-in, so updating Lingon doesn't add a new permission warning. On a
-YouTube page, open the popup and choose **Enable on YouTube**; Chrome asks for access
-to youtube.com and the page reloads with Lingon. Settings → YouTube turns it off again.
+YouTube is opt-in, so updating Lingon doesn't add a new permission warning. Until it
+is on, Chrome shows Lingon asking for access on YouTube pages, in the toolbar or under
+the puzzle-piece button; **Allow** turns it on and the page reloads with Lingon. The
+popup's **Enable on YouTube** button does the same. Settings → YouTube turns it off
+again, and Lingon then stops asking.
 
 Lingon also works on YouTube watch pages (`youtube.com/watch` and `/live`) in any
 language that has captions, including auto-generated ones. The subtitle's language

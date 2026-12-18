@@ -8,15 +8,26 @@ const manifest = JSON.parse(readFileSync(new URL("./manifest.json", import.meta.
 const noop = () => {};
 const YOUTUBE = "https://www.youtube.com/*";
 
-function fixture({ granted = false, registered = [], activeTab = null } = {}) {
-  const calls = { registered: [], unregistered: [], reloaded: [] };
+function fixture({
+  granted = false, registered = [], activeTab = null,
+  declined = false, openTabs = [], requestFails = false,
+} = {}) {
+  const calls = { registered: [], unregistered: [], reloaded: [], requested: [] };
+  const storage = { youtubeAccessDeclined: declined };
   let onAdded;
   let onRemoved;
+  let onUpdated;
+  let onInstalled;
+  let onStartup;
   const context = createContext({
-    console: { log: noop, warn: noop, error: noop }, URL, URLSearchParams,
+    console: { log: noop, warn: noop, error: noop }, URL, URLSearchParams, crypto,
     chrome: {
       permissions: {
         contains: async ({ origins }) => granted && origins.includes(YOUTUBE),
+        addHostAccessRequest: async (request) => {
+          calls.requested.push(request);
+          if (requestFails) throw new Error("Extension cannot add a host access request due to rate limiting.");
+        },
         onAdded: { addListener: (listener) => { onAdded = listener; } },
         onRemoved: { addListener: (listener) => { onRemoved = listener; } },
       },
@@ -25,18 +36,35 @@ function fixture({ granted = false, registered = [], activeTab = null } = {}) {
         registerContentScripts: async (scripts) => { calls.registered.push(...scripts); },
         unregisterContentScripts: async ({ ids }) => { calls.unregistered.push(...ids); },
       },
-      runtime: { onMessage: { addListener: noop }, onInstalled: { addListener: noop } },
+      runtime: {
+        onMessage: { addListener: noop },
+        onInstalled: { addListener: (listener) => { onInstalled = listener; } },
+        onStartup: { addListener: (listener) => { onStartup = listener; } },
+        getManifest: () => ({ version: "2.0.5" }),
+      },
+      action: { setBadgeText: noop, setBadgeBackgroundColor: noop },
       tabs: {
-        onRemoved: { addListener: noop }, onUpdated: { addListener: noop },
-        query: async () => (activeTab ? [activeTab] : []),
+        onRemoved: { addListener: noop },
+        onUpdated: { addListener: (listener) => { onUpdated = listener; } },
+        query: async (filter) => (Object.keys(filter).length === 0 ? openTabs : activeTab ? [activeTab] : []),
         reload: async (id) => { calls.reloaded.push(id); },
       },
-      storage: { session: { set: async () => {} } },
+      storage: {
+        session: { set: async () => {} },
+        local: {
+          get: async (keys) => Object.fromEntries([keys].flat().map((key) => [key, storage[key]])),
+          set: async (values) => { Object.assign(storage, values); },
+          remove: async (key) => { delete storage[key]; },
+        },
+      },
     },
   });
   runInContext(backgroundSource, context);
   const sync = () => runInContext("syncYouTubeAccess()", context);
-  return { calls, sync, onAdded, onRemoved, setGranted: (value) => { granted = value; } };
+  return {
+    calls, storage, sync, onAdded, onRemoved, onUpdated, onInstalled, onStartup,
+    setGranted: (value) => { granted = value; },
+  };
 }
 
 describe("YouTube is opt-in", () => {
@@ -91,5 +119,80 @@ describe("YouTube is opt-in", () => {
     other.onAdded({ origins: ["https://example.com/*"] });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(other.calls.registered).toEqual([]);
+  });
+});
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+// Chrome shows the request only on pages matching the pattern, so every tab
+// can be given one without Lingon knowing which tabs are on YouTube.
+describe("Chrome's site access request", () => {
+  test("a tab that finishes loading gets a YouTube access request", async () => {
+    const { calls, onUpdated } = fixture();
+    onUpdated(7, { status: "complete" }, {});
+    await settle();
+    expect(calls.requested).toEqual([{ tabId: 7, pattern: YOUTUBE }]);
+  });
+
+  test("other tab updates do not add a request", async () => {
+    const { calls, onUpdated } = fixture();
+    onUpdated(7, { title: "x" }, {});
+    await settle();
+    expect(calls.requested).toEqual([]);
+  });
+
+  test("open tabs get the request on install, update and browser start", async () => {
+    const openTabs = [{ id: 1 }, { id: 2 }];
+    for (const start of [
+      (f) => f.onInstalled({ reason: "install" }),
+      (f) => f.onInstalled({ reason: "update", previousVersion: "2.0.4" }),
+      (f) => f.onStartup(),
+    ]) {
+      const f = fixture({ openTabs });
+      start(f);
+      await settle();
+      expect(f.calls.requested.map((request) => request.tabId).sort()).toEqual([1, 2]);
+    }
+  });
+
+  test("no request once YouTube access is granted", async () => {
+    const { calls, onUpdated } = fixture({ granted: true });
+    onUpdated(7, { status: "complete" }, {});
+    await settle();
+    expect(calls.requested).toEqual([]);
+  });
+
+  test("no request after the user turned YouTube off", async () => {
+    const { calls, storage, onRemoved, onUpdated } = fixture();
+    onRemoved({ origins: [YOUTUBE] });
+    await settle();
+    expect(storage.youtubeAccessDeclined).toBe(true);
+    onUpdated(7, { status: "complete" }, {});
+    await settle();
+    expect(calls.requested).toEqual([]);
+  });
+
+  test("turning YouTube on again clears the flag", async () => {
+    const { storage, onAdded } = fixture({ declined: true, granted: true });
+    onAdded({ origins: [YOUTUBE] });
+    await settle();
+    expect(storage.youtubeAccessDeclined).toBe(false);
+  });
+
+  test("removing another site does not stop the request", async () => {
+    const { calls, storage, onRemoved, onUpdated } = fixture();
+    onRemoved({ origins: ["https://example.com/*"] });
+    await settle();
+    expect(storage.youtubeAccessDeclined).toBe(false);
+    onUpdated(7, { status: "complete" }, {});
+    await settle();
+    expect(calls.requested).toHaveLength(1);
+  });
+
+  test("a refused request is ignored", async () => {
+    const { calls, onUpdated } = fixture({ requestFails: true });
+    expect(() => onUpdated(7, { status: "complete" }, {})).not.toThrow();
+    await settle();
+    expect(calls.requested).toHaveLength(1);
   });
 });

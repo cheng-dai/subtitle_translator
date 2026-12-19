@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Download, MessageSquare, Star, Trash2 } from "lucide-react";
 import PageNavigation from "@/components/PageNavigation";
+import { getUsageStatsEnabled, setUsageStatsEnabled } from "@/data/usage-stats";
 import { getFeedbackUrl } from "@/data/feedback";
-import { hasYouTubeAccess, removeYouTubeAccess, requestYouTubeAccess } from "@/data/youtube-access";
 import { REVIEW_URL } from "@/data/review-prompt";
 import { ANALYTICS_PREFIX, clearAnalyticsData, getAnalyticsSnapshot, setAnalyticsTrackingEnabled } from "./analytics-store.js";
 import "./settings.css";
@@ -14,13 +14,13 @@ const feedbackUrl = getFeedbackUrl(chrome.runtime.getManifest().version);
 
 function Settings() {
   const [trackingEnabled, setTrackingEnabled] = useState(true);
+  const [usageStatsEnabled, setUsageStatsEnabledState] = useState(true);
   const [subtitleLayout, setSubtitleLayout] = useState("stacked");
   const [hasHistory, setHasHistory] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [youtubeAllowed, setYouTubeAllowed] = useState(false);
 
   const loadSettings = useCallback(async () => {
     const [snapshot, preferences] = await Promise.all([
@@ -28,8 +28,8 @@ function Settings() {
       chrome.storage.local.get("subtitleLayout"),
     ]);
     setSubtitleLayout(preferences.subtitleLayout === "side-by-side" ? "side-by-side" : "stacked");
-    setYouTubeAllowed(await hasYouTubeAccess());
     setTrackingEnabled(snapshot.trackingEnabled);
+    setUsageStatsEnabledState(await getUsageStatsEnabled(chrome.storage.local));
     setHasHistory(snapshot.videos.length > 0 || snapshot.days.length > 0);
     setLoading(false);
   }, []);
@@ -38,17 +38,10 @@ function Settings() {
     const refresh = () => { void loadSettings().catch(() => setError("Could not load settings. Please reopen this page.")); };
     refresh();
     const onChange = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      if (area === "local" && Object.keys(changes).some((key) => key === "subtitleLayout" || key.startsWith(ANALYTICS_PREFIX))) refresh();
+      if (area === "local" && Object.keys(changes).some((key) => key === "subtitleLayout" || key === "usageStatsEnabled" || key.startsWith(ANALYTICS_PREFIX))) refresh();
     };
     chrome.storage.onChanged.addListener(onChange);
-    // Access can also be granted from the popup or removed in Chrome's own settings.
-    chrome.permissions.onAdded.addListener(refresh);
-    chrome.permissions.onRemoved.addListener(refresh);
-    return () => {
-      chrome.storage.onChanged.removeListener(onChange);
-      chrome.permissions.onAdded.removeListener(refresh);
-      chrome.permissions.onRemoved.removeListener(refresh);
-    };
+    return () => chrome.storage.onChanged.removeListener(onChange);
   }, [loadSettings]);
 
   const runAction = async (action: () => Promise<void>) => {
@@ -66,11 +59,10 @@ function Settings() {
     setNotice(enabled ? "Activity tracking enabled." : "Activity tracking paused. Existing history is kept.");
   });
 
-  const changeYouTube = (enable: boolean) => runAction(async () => {
-    const changed = enable ? await requestYouTubeAccess() : await removeYouTubeAccess();
-    if (!changed) return;
-    setYouTubeAllowed(enable);
-    setNotice(enable ? "Lingon is on for YouTube. Reload open YouTube tabs to start it." : "Lingon is off for YouTube.");
+  const changeUsageStats = (enabled: boolean) => runAction(async () => {
+    await setUsageStatsEnabled(chrome.storage.local, enabled);
+    setUsageStatsEnabledState(enabled);
+    setNotice(enabled ? "Usage stats are on." : "Usage stats are off. Nothing more is sent.");
   });
 
   const changeSubtitleLayout = (layout: string) => runAction(async () => {
@@ -125,15 +117,6 @@ function Settings() {
           </div>
           <p id="layout-help" className="mt-3 text-xs leading-5 text-neutral-500">Side by side automatically stacks when the video is narrow or text is large.</p>
         </fieldset>
-        <div className="mt-6 flex items-center justify-between gap-4 border-t border-neutral-100 pt-5">
-          <div>
-            <p className="text-sm font-medium">YouTube</p>
-            <p className="mt-1 text-xs text-neutral-500">{youtubeAllowed ? "Lingon shows subtitles on YouTube videos." : "Off until you allow Lingon on youtube.com. SVT Play and UR Play always work."}</p>
-          </div>
-          <button type="button" disabled={loading || busy} onClick={() => void changeYouTube(!youtubeAllowed)} className={buttonClass}>
-            {youtubeAllowed ? "Turn off" : "Turn on"}
-          </button>
-        </div>
       </section>
       <p role="status" className="mt-3 text-sm text-neutral-600">{notice}</p>
       {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
@@ -144,7 +127,11 @@ function Settings() {
           <span><span className="block text-sm font-medium">Track viewing activity</span><span className="mt-1 block text-xs text-neutral-500">Listening time, practice streaks, sentence replays, and recent videos.</span></span>
           <input type="checkbox" checked={trackingEnabled} disabled={loading || busy} onChange={(event) => void changeTracking(event.target.checked)} className="h-5 w-5 shrink-0 accent-neutral-900" />
         </label>
-        <p className="mt-5 border-t border-neutral-100 pt-5 text-sm leading-6 text-neutral-500">Your statistics stay in this browser, on this device. Uninstalling Lingon removes them. Export a copy if you want to keep them. Subtitle text is never included in activity history.</p>
+        <label className="mt-5 flex cursor-pointer items-center justify-between gap-5">
+          <span><span className="block text-sm font-medium">Share usage stats</span><span className="mt-1 block text-xs text-neutral-500">Once a day: Lingon’s version, your trial state, which sites you used it on, and whether you opened the popup, clicked Buy, or opened a video after your trial ended. Never what you watch. Sent with a random ID for this browser, not your name or email; if you buy Lingon, the purchase is linked to that ID.</span></span>
+          <input type="checkbox" checked={usageStatsEnabled} disabled={loading || busy} onChange={(event) => void changeUsageStats(event.target.checked)} className="h-5 w-5 shrink-0 accent-neutral-900" />
+        </label>
+        <p className="mt-5 border-t border-neutral-100 pt-5 text-sm leading-6 text-neutral-500">Your activity statistics stay in this browser, on this device. Uninstalling Lingon removes them. Export a copy if you want to keep them. Subtitle text is never included in activity history.</p>
         <div className="mt-4 flex flex-wrap gap-3">
           <button type="button" disabled={loading || busy || !hasHistory} onClick={() => void exportHistory()} className={buttonClass}><Download size={16} aria-hidden="true" />Export JSON</button>
           <button type="button" disabled={loading || busy || !hasHistory} onClick={clearHistory} className={`${buttonClass} text-rose-700`}><Trash2 size={16} aria-hidden="true" />Clear history</button>

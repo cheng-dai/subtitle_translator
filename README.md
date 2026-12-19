@@ -17,13 +17,11 @@ A Chrome extension that automatically detects videos on SVT Play and provides En
 
 ## YouTube
 
-YouTube is opt-in, so updating Lingon doesn't add a new permission warning. Until it
-is on, Chrome shows Lingon asking for access on YouTube pages, in the toolbar or under
-the puzzle-piece button; **Allow** turns it on and the page reloads with Lingon. The
-popup's **Enable on YouTube** button does the same. Settings → YouTube turns it off
-again, and Lingon then stops asking.
+Lingon works on YouTube from the start, like SVT Play and UR Play. To keep it off
+YouTube, press **−** on the subtitles there (remembered for YouTube only), or limit
+Lingon's site access for youtube.com in Chrome's extension settings.
 
-Lingon also works on YouTube watch pages (`youtube.com/watch` and `/live`) in any
+Lingon works on YouTube watch pages (`youtube.com/watch` and `/live`) in any
 language that has captions, including auto-generated ones. The subtitle's language
 comes from the selected track, and translation uses that language as the source
 (SVT Play and UR Play remain Swedish). YouTube sometimes labels a track with the
@@ -126,6 +124,17 @@ in recent practice. Replay counts start with this update; earlier replays are un
 Tracking can be paused in Settings, and replay totals are included in export and clear history.
 Viewing history is stored only in Chrome on the current device.
 Settings includes controls to pause tracking, export the data as JSON, or clear it.
+
+Separately, Lingon sends one usage summary per day it was used, the next time it
+runs: Lingon's version, the trial state (not started, running, ended or paid),
+which sites it was used on (SVT Play, UR Play, YouTube), and whether the popup was
+opened, Buy was clicked, or a video was opened after the trial ended. It is sent with
+the random installation ID, which the server stores only hashed, and differently from
+the license tables, so the two can't be joined. It never includes a name, email, URL,
+video or programme, subtitle text or watch time. A checkout started from Lingon carries
+the same hash in Stripe, so a purchase is linked to its installation's usage; this is
+how the trial-to-paid path is counted. **Settings → Share usage stats** turns it off
+and deletes anything not yet sent.
 
 Watch time is based on actual playback time, excluding pauses, buffering, and
 seeking. Lingon never stores subtitle text as part of activity tracking.

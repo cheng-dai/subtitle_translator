@@ -19,6 +19,9 @@ verify_jwt = false
 [functions.validate-license]
 verify_jwt = false
 
+[functions.usage-report]
+verify_jwt = false
+
 [api]
 enabled = true
 # Port to use for the API URL.

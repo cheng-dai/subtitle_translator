@@ -113,6 +113,95 @@ async function getLicenseStatus(forceValidation = false) {
   };
 }
 
+// Usage stats (docs/specs/2026-12-19-usage-stats.md). One summary
+// per active day, sent once the day is over, so the owner can see how many
+// people really use Lingon and how many go from trial to paying. It never
+// holds a URL, video, programme, subtitle text or watch time.
+const USAGE_DAY_KEY = "usageDay";
+const USAGE_PENDING_KEY = "usagePending";
+const USAGE_ENABLED_KEY = "usageStatsEnabled";
+const USAGE_SITES = { svt: "svt", urplay: "urplay", youtube: "youtube" };
+// Records run one at a time: two at once would both read the old day and one
+// would lose its change.
+let usageQueue = Promise.resolve();
+
+function usageDayOf(now = Date.now()) {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+function usageSiteOf(videoId = "") {
+  return USAGE_SITES[String(videoId).split(":")[0]] ?? null;
+}
+
+function usageAccessOf(status) {
+  if (status.licensed) return "paid";
+  if (!status.trialStarted) return "not_started";
+  return status.hasAccess ? "trial" : "ended";
+}
+
+async function usageStatsEnabled() {
+  const stored = await chrome.storage.local.get(USAGE_ENABLED_KEY);
+  return stored[USAGE_ENABLED_KEY] !== false;
+}
+
+function queueUsage(task) {
+  usageQueue = usageQueue.then(task).catch((error) => debugLog("Usage stats:", error));
+  return usageQueue;
+}
+
+// A finished day becomes the one pending report; an older unsent one is
+// dropped, so a long offline spell sends one report, not a backlog.
+async function finishUsageDay() {
+  const stored = await chrome.storage.local.get(USAGE_DAY_KEY);
+  const record = stored[USAGE_DAY_KEY];
+  if (!record || record.day === usageDayOf()) return false;
+  await chrome.storage.local.set({ [USAGE_PENDING_KEY]: record });
+  await chrome.storage.local.remove(USAGE_DAY_KEY);
+  return true;
+}
+
+async function sendPendingUsageReport() {
+  if (!(await usageStatsEnabled())) return;
+  const { [USAGE_PENDING_KEY]: pending } = await chrome.storage.local.get(USAGE_PENDING_KEY);
+  if (!pending) return;
+  const identity = await ensureLicensingIdentity();
+  const response = await fetch(`${LICENSING_API}/usage-report`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      installationId: identity.licenseInstallationId,
+      day: pending.day,
+      version: pending.version,
+      access: pending.access,
+      sites: pending.sites,
+      lockedVideo: pending.lockedVideo,
+      popupOpened: pending.popupOpened,
+      clickedBuy: pending.clickedBuy,
+    }),
+  });
+  // Kept on failure; the next finished day or browser start tries again.
+  if (response.ok) await chrome.storage.local.remove(USAGE_PENDING_KEY);
+}
+
+function recordUsage(change) {
+  return queueUsage(async () => {
+    if (!(await usageStatsEnabled())) return;
+    const dayFinished = await finishUsageDay();
+    const stored = await chrome.storage.local.get(USAGE_DAY_KEY);
+    const record = stored[USAGE_DAY_KEY] ?? {
+      day: usageDayOf(), sites: [], lockedVideo: false, popupOpened: false, clickedBuy: false,
+    };
+    record.version = chrome.runtime.getManifest().version;
+    record.access = usageAccessOf(await getLicenseStatus());
+    if (change.site && !record.sites.includes(change.site)) record.sites = [...record.sites, change.site];
+    for (const flag of ["lockedVideo", "popupOpened", "clickedBuy"]) {
+      if (change[flag]) record[flag] = true;
+    }
+    await chrome.storage.local.set({ [USAGE_DAY_KEY]: record });
+    if (dayFinished) await sendPendingUsageReport();
+  });
+}
+
 // Always the current price, never a remembered one: the popup must never show
 // a different price than checkout charges. Until it arrives the button says "Buy".
 async function getOffer() {
@@ -212,86 +301,19 @@ async function activatePurchaseFromUrl(url, tabId = null) {
   }
 }
 
-// YouTube is opt-in: adding it to the install warning would make Chrome turn
-// Lingon off for every existing user until they accepted it. People grant
-// YouTube access from the popup or Settings, and its content scripts are
-// registered only while that access is granted.
-const YOUTUBE_ORIGINS = ["https://www.youtube.com/*"];
-const YOUTUBE_CONTENT_SCRIPTS = [
-  {
-    id: "youtube-bridge",
-    matches: YOUTUBE_ORIGINS,
-    js: ["youtube-bridge.js"],
-    runAt: "document_start",
-    world: "MAIN",
-  },
-  {
-    id: "youtube-overlay",
-    matches: YOUTUBE_ORIGINS,
-    js: ["watch-tracker.js", "content.js"],
-    css: ["content.css"],
-    runAt: "document_end",
-  },
-];
+// Lingon 2.0 registered its YouTube scripts at runtime, while YouTube was an
+// optional permission. They now load from the manifest, so leftovers from an
+// update would run every YouTube script twice.
+const LEGACY_YOUTUBE_SCRIPT_IDS = ["youtube-bridge", "youtube-overlay"];
 
-function isYouTubeUrl(url) {
+async function removeLegacyYouTubeScripts() {
   try {
-    return new URL(url).hostname === "www.youtube.com";
-  } catch {
-    return false;
-  }
-}
-
-async function syncYouTubeAccess() {
-  try {
-    const granted = await chrome.permissions.contains({ origins: YOUTUBE_ORIGINS });
-    const registered = (await chrome.scripting.getRegisteredContentScripts({
-      ids: YOUTUBE_CONTENT_SCRIPTS.map((script) => script.id),
-    })).map((script) => script.id);
-    // Registering again after an update picks up any change to the list.
-    if (registered.length) {
-      await chrome.scripting.unregisterContentScripts({ ids: registered });
-    }
-    if (granted) await chrome.scripting.registerContentScripts(YOUTUBE_CONTENT_SCRIPTS);
-    return granted;
+    const registered = (await chrome.scripting.getRegisteredContentScripts({ ids: LEGACY_YOUTUBE_SCRIPT_IDS }))
+      .map((script) => script.id);
+    if (registered.length) await chrome.scripting.unregisterContentScripts({ ids: registered });
   } catch (error) {
-    console.warn("Unable to update YouTube access", error);
-    return false;
+    console.warn("Unable to remove old YouTube scripts", error);
   }
-}
-
-// Chrome shows a site access request only on pages matching its pattern, so
-// every tab can get one without Lingon reading tab URLs (that would need a
-// permission that warns about browsing history). People who open YouTube then
-// see Lingon asking, instead of having to find the popup's Enable button.
-async function askForYouTubeAccess(tabId) {
-  try {
-    if (await chrome.permissions.contains({ origins: YOUTUBE_ORIGINS })) return;
-    const { youtubeAccessDeclined } = await chrome.storage.local.get("youtubeAccessDeclined");
-    if (youtubeAccessDeclined) return;
-    await chrome.permissions.addHostAccessRequest({ tabId, pattern: YOUTUBE_ORIGINS[0] });
-  } catch (error) {
-    // Chrome refuses repeats in quick succession and hosts Lingon already has.
-    debugLog("No YouTube access request for tab", tabId, error);
-  }
-}
-
-async function askForYouTubeAccessInOpenTabs() {
-  try {
-    const tabs = await chrome.tabs.query({});
-    await Promise.all(tabs.map((tab) => askForYouTubeAccess(tab.id)));
-  } catch (error) {
-    debugLog("Unable to ask for YouTube access in open tabs", error);
-  }
-}
-
-async function handleYouTubeAccessGranted(permissions) {
-  if (!permissions?.origins?.some(isYouTubeUrl)) return;
-  await chrome.storage.local.set({ youtubeAccessDeclined: false });
-  if (!(await syncYouTubeAccess())) return;
-  // The page someone enabled YouTube from needs a reload to load Lingon.
-  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  if (tab?.id && isYouTubeUrl(tab.url)) await chrome.tabs.reload(tab.id);
 }
 
 function createEmptyState() {
@@ -1267,6 +1289,7 @@ async function handleLoadSubtitle(tabId, sender, request) {
   }
 
   await startTrialIfNeeded();
+  void recordUsage({ site: usageSiteOf(videoContext.videoId) });
   return { loaded: true, subtitleCount: subtitles.length };
 }
 
@@ -1367,6 +1390,10 @@ async function handleRuntimeMessage(request, sender) {
     return enqueueAnalyticsWrite(request);
   }
   if (request.action === "getLicenseStatus") {
+    // Other callers ask too; only the popup's own request means it was opened.
+    if (sender?.url?.startsWith(chrome.runtime.getURL("popup.html"))) {
+      void recordUsage({ popupOpened: true });
+    }
     return getLicenseStatus(Boolean(request.forceValidation));
   }
   if (request.action === "openWhatsNew") {
@@ -1376,9 +1403,13 @@ async function handleRuntimeMessage(request, sender) {
     return activateLicense(request.licenseKey || "");
   }
   if (request.action === "createCheckout") {
+    void recordUsage({ clickedBuy: true });
+    const identity = await ensureLicensingIdentity();
+    // Hashed on the server, so a payment can be matched to its installation.
     const response = await fetch(`${LICENSING_API}/create-checkout`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ installationId: identity.licenseInstallationId }),
     });
     const result = await response.json();
     if (!response.ok || !result.url) throw new Error("Unable to start checkout");
@@ -1395,8 +1426,18 @@ async function handleRuntimeMessage(request, sender) {
     return explainSubtitle(tabId, request);
   }
 
+  // Sent while subtitles are off, so it must pass the license check below.
+  if (request.action === "videoOpened") {
+    const status = await getLicenseStatus();
+    if (!status.hasAccess) void recordUsage({ site: usageSiteOf(request.videoId), lockedVideo: true });
+    return { ok: true };
+  }
+
   const licenseStatus = await getLicenseStatus();
   if (!licenseStatus.hasAccess) {
+    if (request.action === "videoFound") {
+      void recordUsage({ site: usageSiteOf(request.videoId), lockedVideo: true });
+    }
     return { error: "License required", licenseRequired: true };
   }
 
@@ -1459,8 +1500,9 @@ function releaseOf(version = "") {
 
 chrome.runtime.onInstalled.addListener((details) => {
   ensureLicensingIdentity();
-  void syncYouTubeAccess();
-  void askForYouTubeAccessInOpenTabs();
+  void removeLegacyYouTubeScripts();
+  // Only the optional-permission flow used this.
+  void chrome.storage.local.remove("youtubeAccessDeclined");
   if (details.reason === "install") {
     chrome.storage.local.remove("updateNotice");
     chrome.storage.local.set({
@@ -1490,26 +1532,23 @@ chrome.runtime.onInstalled.addListener((details) => {
   }
 });
 
-chrome.permissions.onAdded.addListener((permissions) => {
-  void handleYouTubeAccessGranted(permissions);
-});
-chrome.permissions.onRemoved.addListener((permissions) => {
-  // Someone who turned YouTube off is not asked again until they turn it on.
-  if (permissions?.origins?.some(isYouTubeUrl)) {
-    void chrome.storage.local.set({ youtubeAccessDeclined: true });
-  }
-  void syncYouTubeAccess();
+chrome.runtime.onStartup?.addListener(() => {
+  void queueUsage(async () => {
+    if (!(await usageStatsEnabled())) return;
+    await finishUsageDay();
+    await sendPendingUsageReport();
+  });
 });
 
-chrome.runtime.onStartup?.addListener(() => {
-  void askForYouTubeAccessInOpenTabs();
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area !== "local" || changes[USAGE_ENABLED_KEY]?.newValue !== false) return;
+  void queueUsage(() => chrome.storage.local.remove([USAGE_DAY_KEY, USAGE_PENDING_KEY]));
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.url || changeInfo.status === "complete") {
     void activatePurchaseFromUrl(changeInfo.url || tab.url || "", tabId);
   }
-  if (changeInfo.status === "complete") void askForYouTubeAccess(tabId);
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {

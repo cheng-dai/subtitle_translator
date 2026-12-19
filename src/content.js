@@ -2035,6 +2035,14 @@ function addVideoObserver() {
   });
 }
 
+// Subtitles are off once a trial has ended, so nothing else tells the
+// background that someone still opens videos. It counts this for the usage
+// stats only when access has ended.
+function reportVideoOpened(videoId) {
+  if (!videoId) return;
+  safeSendMessage({ action: "videoOpened", videoId }).catch(() => {});
+}
+
 // Function to handle video ID changes during navigation
 function handleVideoIdChange() {
   const newVideoId = getVideoIdFromUrl(location.href);
@@ -2062,6 +2070,7 @@ function handleVideoIdChange() {
     // Reinitialize for new video
     if (detectVideoPage()) {
       chrome.storage.local.get(["subtitlesEnabled"], (result) => {
+        if (!result.subtitlesEnabled) reportVideoOpened(newVideoId);
         if (result.subtitlesEnabled) {
           console.log("🔄 Reinitializing subtitle system for new video");
 
@@ -2187,7 +2196,11 @@ if (detectVideoPage()) {
   // Also check for an existing video immediately, but only when the user has
   // subtitles switched on, like every other start-up path.
   chrome.storage.local.get(["subtitlesEnabled"], (result) => {
-    if (chrome.runtime.lastError || !result?.subtitlesEnabled) return;
+    if (chrome.runtime.lastError) return;
+    if (!result?.subtitlesEnabled) {
+      reportVideoOpened(currentVideoId);
+      return;
+    }
     if (subtitleInitializationInProgress) return;
     if (getActiveVideoElement()) {
       console.log("Video found on page load");

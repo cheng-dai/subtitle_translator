@@ -379,8 +379,10 @@ describe("subtitle toggle defaults", () => {
     const off = pageLoadFixture({ subtitlesEnabled: false });
     const unset = pageLoadFixture({});
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(off).toEqual([]);
-    expect(unset).toEqual([]);
+    // Only the usage-stats ping for a page opened while off (usage-stats.test.js).
+    for (const sent of [off, unset]) {
+      expect(sent.map((message) => message.action)).toEqual(["videoOpened"]);
+    }
   });
 
   test("a video already on the page starts subtitles when the toggle is on", async () => {

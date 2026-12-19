@@ -9,6 +9,59 @@ means Claude suggested it and the product owner agreed or did not object.
 
 ---
 
+## 2026-12-19: Daily usage stats, on by default
+
+Each installation sends one summary per day it was used, to Lingon's own
+backend (`usage-report`, table `usage_days`): version, trial state, sites used,
+and whether the popup was opened, Buy was clicked, or a video was opened after
+the trial ended. The installation ID is stored hashed with a prefix (`lingon-usage:`), so
+it shares no key with `license_activations`, which holds buyers' emails;
+checkouts carry the same usage hash in Stripe metadata, so a purchase is linked
+to its usage only through Stripe. Not called "anonymous": buyers can be matched. Pages send a "video opened" message while subtitles
+are off, so locked-out viewers are counted. Settings → Share usage stats turns
+it off and deletes what is not yet sent. Views `usage_daily_active`
+and `usage_access_path` answer "how many really use Lingon" and "how many go
+from trial to paying".
+
+**Why:** the store's ~200 daily users count every enabled install, including
+people whose trial ended, while under 20 have paid; Lingon sent nothing that
+could tell them apart. A daily summary answers both questions with the least
+data leaving the browser; per-event tracking would come close to a viewing
+history, and a third-party service would add another processor to disclose.
+
+**Risk accepted:** EU rules on reading and storing data on a device for
+analytics usually call for consent. The owner chose on by default with a
+switch to turn it off.
+
+**Decided by:** the product owner (both questions answered, on by default,
+locked-out pages report); Claude (daily summary over events or PostHog, the
+fields, hooks, retry rule and views; spec `docs/specs/2026-12-19-usage-stats.md`).
+
+## 2026-12-19: YouTube is a required permission (reverses "YouTube is opt-in")
+
+YouTube is in `host_permissions` and its scripts load from the manifest, like
+SVT Play and UR Play. The Enable on YouTube card, the Settings → YouTube row,
+the runtime script registration and Chrome's site access request (2026-12-18)
+are gone. An update removes the scripts 2.0 registered at runtime, so nothing
+runs twice. To keep Lingon off YouTube, people press − on the subtitles
+(remembered per site) or use Chrome's site access settings.
+
+**Why:** people missed the Enable step, and Chrome's site access request only
+shows in Chrome's new extensions menu, which in Chrome 159 is still behind the
+`extensions-menu-access-control` flag (checked 2026-12-19), so for most people
+it showed nothing. The opt-in protected existing users from being turned off by
+a bigger warning, but the store's ~200 daily users are mostly installs whose
+trial has ended; roughly 20–40 people actually use Lingon. Ships as 2.1 so the
+update note explains it when people turn Lingon back on.
+
+**Cost:** Chrome turns Lingon off for every existing user until they accept
+"read and change your data on youtube.com". Everyone gets Lingon on YouTube
+while subtitles are on, and hiding the overlay there still does not bring
+YouTube's own captions back (2026-12-14).
+
+**Decided by:** the product owner; static content scripts and the cleanup are
+Claude's.
+
 ## 2026-12-18: Play/pause in the subtitle controls, centred with ‹ and ›
 
 The controls row has three groups: ↺ and ↺ 0.75× on the left, ‹ play/pause ›

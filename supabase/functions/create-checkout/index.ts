@@ -1,6 +1,8 @@
 import Stripe from "npm:stripe@^22";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 import { getCurrentPrice } from "../_shared/offer.ts";
+import { sha256 } from "../_shared/licenses.ts";
+import { checkoutMetadata } from "./metadata.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!);
 
@@ -14,6 +16,8 @@ Deno.serve(async (request) => {
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+    const body = await request.json().catch(() => undefined);
+    const metadata = await checkoutMetadata(body, sha256);
     const price = await getCurrentPrice(stripe);
     const successUrl = `${supabaseUrl}/functions/v1/checkout-success?session_id={CHECKOUT_SESSION_ID}`;
     const session = await stripe.checkout.sessions.create({
@@ -24,8 +28,8 @@ Deno.serve(async (request) => {
       cancel_url: `${successUrl}&cancelled=true`,
       allow_promotion_codes: true,
       billing_address_collection: "auto",
-      metadata: { product: "lingon_lifetime" },
-      payment_intent_data: { metadata: { product: "lingon_lifetime" } },
+      metadata,
+      payment_intent_data: { metadata },
     });
 
     return jsonResponse({ url: session.url });

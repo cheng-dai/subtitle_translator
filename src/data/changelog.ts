@@ -21,6 +21,38 @@ export interface ChangelogEntry {
 // has at most four changes, the ones users will notice; tests check both.
 export const changelog: ChangelogEntry[] = [
   {
+    version: "2.1",
+    date: "2026-12-19",
+    title: "YouTube, ready to go ▶️",
+    intro: "Lingon now works on YouTube from the start, and the subtitle controls got a play button.",
+    changes: [
+      {
+        type: "feature",
+        emoji: "🎬",
+        title: "YouTube without the extra step",
+        description: "Open any YouTube video with subtitles and Lingon is there. No need to enable it in the popup first. To hide it on YouTube, press − on the subtitles; Lingon remembers that for YouTube only.",
+      },
+      {
+        type: "feature",
+        emoji: "⏯️",
+        title: "Pause right from the subtitles",
+        description: "A play/pause button now sits between ‹ and ›, so you can stop to read a line without reaching for the player.",
+      },
+      {
+        type: "fix",
+        emoji: "🛠️",
+        title: "UR Play starts reliably",
+        description: "Subtitles now appear on UR Play even when you press play a while after the page opens.",
+      },
+      {
+        type: "improvement",
+        emoji: "📊",
+        title: "Usage stats",
+        description: "Once a day, Lingon sends a short note with a random ID for this browser: its version, whether your trial is on, and which sites you used it on. Never what you watch. You can turn it off in Settings.",
+      },
+    ],
+  },
+  {
     version: "2.0",
     date: "2026-12-14",
     title: "Christmas update 🎄",

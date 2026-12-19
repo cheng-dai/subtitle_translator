@@ -7,7 +7,6 @@ import HolidaySnow from "@/components/HolidaySnow";
 import HolidayTree from "@/components/HolidayTree";
 import PopupFooter from "@/components/PopupFooter";
 import { getFeedbackUrl } from "@/data/feedback";
-import { hasYouTubeAccess, isYouTubeUrl, requestYouTubeAccess } from "@/data/youtube-access";
 import {
   REVIEW_PROMPT_KEY,
   REVIEW_URL,
@@ -91,8 +90,6 @@ const Popup = () => {
   const [checkoutError, setCheckoutError] = useState("");
   const [showLicenseEntry, setShowLicenseEntry] = useState(false);
   const [offer, setOffer] = useState<Offer | null>(null);
-  // "needed": the open tab is YouTube and Lingon hasn't been allowed there yet.
-  const [youtubeAccess, setYouTubeAccess] = useState<"needed" | "granted" | "not-youtube">("not-youtube");
   const [reviewPrompt, setReviewPrompt] = useState<{ show: boolean; state: ReviewPromptState | undefined }>({ show: false, state: undefined });
 
   useClearSuccess(languageStatus, setLanguageStatus);
@@ -145,25 +142,9 @@ const Popup = () => {
         setShowChangelog(true);
       }
 
-      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      const onYouTube = isYouTubeUrl(activeTab?.url);
-      const youtubeAllowed = onYouTube && await hasYouTubeAccess();
-      setYouTubeAccess(!onYouTube ? "not-youtube" : youtubeAllowed ? "granted" : "needed");
-
-      if (enabled && (!onYouTube || youtubeAllowed)) {
-        checkVideoAndLoadOptions(onYouTube);
-      }
+      if (enabled) checkVideoAndLoadOptions();
     })();
   }, []);
-
-  // Chrome shows its own prompt; once allowed, the background loads Lingon
-  // into this tab by reloading it.
-  const enableYouTube = async () => {
-    if (await requestYouTubeAccess()) {
-      setYouTubeAccess("granted");
-      window.close();
-    }
-  };
 
   const startCheckout = async () => {
     setCheckoutBusy(true);
@@ -231,9 +212,9 @@ const Popup = () => {
     window.close();
   };
 
-  const checkVideoAndLoadOptions = (onYouTube = youtubeAccess !== "not-youtube") => {
+  const checkVideoAndLoadOptions = () => {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      const onSupportedSite = /^https:\/\/([^/]+\.)?(svtplay|urplay)\.se\//.test(tabs[0]?.url ?? "");
+      const onSupportedSite = /^https:\/\/(([^/]+\.)?(svtplay|urplay)\.se|www\.youtube\.com)\//.test(tabs[0]?.url ?? "");
       chrome.tabs.sendMessage(
         tabs[0]?.id || 0,
         { action: "initialCheck" },
@@ -243,8 +224,8 @@ const Popup = () => {
             loadSubtitleOptions(response.videoId);
           } else if (response && !response.videoDetected) {
             setPageStatus({ text: "Open a video to see subtitles", type: "info" });
-          } else if (onYouTube || onSupportedSite) {
-            // Lingon is allowed here, but this tab was open before it could load.
+          } else if (onSupportedSite) {
+            // This tab was open before Lingon could load into it.
             setPageStatus({ text: "Reload this page to start Lingon", type: "info" });
           } else {
             setPageStatus({ text: "Open a video on SVT Play, UR Play or YouTube", type: "info" });
@@ -296,8 +277,7 @@ const Popup = () => {
     chrome.storage.local.set({ subtitlesEnabled: enabled });
 
     if (enabled) {
-      // On YouTube without access, the "Enable on YouTube" card says what to do.
-      if (youtubeAccess !== "needed") checkVideoAndLoadOptions();
+      checkVideoAndLoadOptions();
     } else {
       setShowSubtitleSelect(false);
       setPageStatus(EMPTY);
@@ -509,18 +489,6 @@ const Popup = () => {
             </button>
             {checkoutNote}
             {alreadyPurchased("last-day-key")}
-          </section>
-        )}
-
-        {youtubeAccess === "needed" && (
-          <section aria-labelledby="youtube-access-heading" className="border border-neutral-200 p-4">
-            <h2 id="youtube-access-heading" className="text-sm font-medium">Use Lingon on YouTube</h2>
-            <p className="mt-1 text-xs leading-relaxed text-neutral-500">
-              Chrome will ask to let Lingon read and change youtube.com, so it can show subtitles there.
-            </p>
-            <button type="button" onClick={() => void enableYouTube()} className={`${primaryButton} mt-3`}>
-              Enable on YouTube
-            </button>
           </section>
         )}
 

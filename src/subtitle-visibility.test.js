@@ -102,7 +102,11 @@ function fixture({ stored = {}, href = "https://www.svtplay.se/video/example" } 
       },
       runtime: {
         onMessage: { addListener: (listener) => { context.messageListener = listener; } },
-        sendMessage: (message, respond) => messages.push({ message, respond }),
+        // videoOpened is the usage-stats ping a page sends while subtitles are
+        // off (usage-stats.test.js); these tests follow the overlay's own requests.
+        sendMessage: (message, respond) => {
+          if (message.action !== "videoOpened") messages.push({ message, respond });
+        },
       },
     },
   });

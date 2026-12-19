@@ -433,3 +433,6 @@ s3_secret_key = "env(S3_SECRET_KEY)"
 [functions.explain-subtitle]
 # Installation trials are checked in the function; the extension has no Supabase login.
 verify_jwt = false
+
+[functions.usage-stats]
+verify_jwt = false

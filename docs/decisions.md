@@ -9,6 +9,23 @@ means Claude suggested it and the product owner agreed or did not object.
 
 ---
 
+## 2026-12-19: Usage dashboard at cheng.build/lingon/stats
+
+The owner reads the usage stats on a page on their own site
+(`cheng.build/lingon/stats`, in the portfolio repo). The page holds no keys and
+no data; it asks for a password and sends it to the `usage-stats` edge
+function, which compares it with the `USAGE_DASHBOARD_PASSWORD` secret and
+returns only totals (daily installations by site and trial state, the last
+7 days, the install-to-paid funnel), never a hash or a row. Only the
+cheng.build origins and local development may call it.
+
+**Why:** the owner wants to check the numbers from any device without
+pasting SQL, and the portfolio already serves Lingon's pages. Keeping the
+database key in Supabase means the website and Vercel never hold it.
+
+**Decided by:** the product owner (a page, under cheng.build/lingon);
+Claude (password plus totals-only function, CORS, the charts).
+
 ## 2026-12-19: Daily usage stats, on by default
 
 Each installation sends one summary per day it was used, to Lingon's own

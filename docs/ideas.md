@@ -21,6 +21,23 @@ Open questions:
 - How the original context (sentence, video, timestamp) travels with each chunk
   so it can be replayed.
 
+### Highlight to explain on any website (2026-12-19)
+
+Select text on any website and have Lingon translate or explain it, not only
+subtitles on the supported video sites.
+
+How it gets access decides the cost *(split suggested by Claude)*:
+
+- **Right-click "Explain with Lingon" or a keyboard shortcut first.** Uses
+  `activeTab`, which Lingon already has: no new permission, no Chrome prompt,
+  works everywhere from day one. Nothing appears on its own.
+- **An automatic button on every selection later, as an opt-in.** Needs access
+  to all websites. Make it an optional permission behind a Settings switch, so
+  only people who turn it on are asked and nobody is switched off. Don't make
+  "all websites" required: Chrome's warning becomes "Read and change all your
+  data on all websites", store review gets stricter, and it contradicts
+  Lingon's privacy pitch (discussed 2026-12-19).
+
 ## Subtitle controls
 
 - **All controls outside the box (for 2.1, 2026-12-15).** Move ‹ ↺ › and

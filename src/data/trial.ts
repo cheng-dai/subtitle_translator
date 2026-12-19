@@ -27,3 +27,9 @@ export function trialDaysLeft(trialEndsAt: number, now = Date.now()): string {
 export function trialEndDay(trialEndsAt: number, now = Date.now()): "today" | "tomorrow" {
   return new Date(trialEndsAt).toDateString() === new Date(now).toDateString() ? "today" : "tomorrow";
 }
+
+// A failed license check isn't a "no": leave the buyer's subtitle setting
+// alone so it isn't silently off once the check works again.
+export function shouldTurnOffSubtitles(status: LicenseStatus): boolean {
+  return !status.hasAccess && !status.validationError;
+}

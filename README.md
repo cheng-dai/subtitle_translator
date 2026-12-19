@@ -15,6 +15,16 @@ A Chrome extension that automatically detects videos on SVT Play and provides En
 - **Private Learning Activity**: Tracks watch time, translation practice, streaks,
   and recent videos in a local dashboard
 
+## SVT news and other svt.se videos
+
+Lingon also works on the videos inside svt.se articles (news, sport, regional
+pages). The address of an article doesn't name its video, so Lingon follows the
+video the SVT player starts; start another video on the page and Lingon switches
+to it. SVT's own captions are hidden while Lingon shows subtitles there, since
+news clips start with them on. In narrow players, such as the tall phone-style
+clips, the text is smaller and uses nearly the whole width. They count as SVT in
+watch history and usage stats.
+
 ## YouTube
 
 Lingon works on YouTube from the start, like SVT Play and UR Play. To keep it off
@@ -127,7 +137,7 @@ Settings includes controls to pause tracking, export the data as JSON, or clear 
 
 Separately, Lingon sends one usage summary per day it was used, the next time it
 runs: Lingon's version, the trial state (not started, running, ended or paid),
-which sites it was used on (SVT Play, UR Play, YouTube), and whether the popup was
+which sites it was used on (SVT, UR Play, YouTube), and whether the popup was
 opened, Buy was clicked, or a video was opened after the trial ended. It is sent with
 the random installation ID, which the server stores only hashed, and differently from
 the license tables, so the two can't be joined. It never includes a name, email, URL,

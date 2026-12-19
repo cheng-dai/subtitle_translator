@@ -68,6 +68,8 @@ function cleanUrl(value) {
     const allowedHost =
       hostname === "svtplay.se" ||
       hostname.endsWith(".svtplay.se") ||
+      hostname === "svt.se" ||
+      hostname.endsWith(".svt.se") ||
       hostname === "urplay.se" ||
       hostname.endsWith(".urplay.se") ||
       hostname === "youtube.com";

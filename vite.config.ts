@@ -25,6 +25,7 @@ export default defineConfig({
         copyFileSync("src/content.js", "dist/content.js");
         // subtitle-explanations.js (Explain) is held back from releases for now;
         // see docs/decisions.md for how to turn it back on.
+        copyFileSync("src/svt-video-detector.js", "dist/svt-video-detector.js");
         copyFileSync("src/watch-tracker.js", "dist/watch-tracker.js");
         copyFileSync("src/youtube-bridge.js", "dist/youtube-bridge.js");
 

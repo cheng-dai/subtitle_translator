@@ -681,7 +681,8 @@
 
 /* While Lingon shows a YouTube track, hide YouTube's own captions so the
    sentence is not shown twice (Lingon may load captions through the player). */
-html[data-lingon-captions="active"] #movie_player .ytp-caption-window-container {
+html[data-lingon-captions="active"] #movie_player .ytp-caption-window-container,
+html[data-lingon-captions="active"] [data-rt="subtitles-container"] {
   display: none !important;
 }
 

@@ -14,7 +14,7 @@ import {
   nextReviewPromptState,
   type ReviewPromptState,
 } from "@/data/review-prompt";
-import { getTrialStage, trialDaysLeft, trialEndDay, type LicenseStatus } from "@/data/trial";
+import { getTrialStage, shouldTurnOffSubtitles, trialDaysLeft, trialEndDay, type LicenseStatus } from "@/data/trial";
 import "./popup.css";
 
 interface SubtitleOption {
@@ -122,7 +122,7 @@ const Popup = () => {
       const enabled = status.hasAccess
         ? (savedSettings.subtitlesEnabled ?? false)
         : false;
-      if (!status.hasAccess) await chrome.storage.local.set({ subtitlesEnabled: false });
+      if (shouldTurnOffSubtitles(status)) await chrome.storage.local.set({ subtitlesEnabled: false });
       setSubtitlesEnabled(enabled as boolean);
       setRecentTargetLanguages(
         (savedSettings.recentTargetLanguages as string[]) ?? [],
@@ -172,7 +172,7 @@ const Popup = () => {
       if (!status.licensed) {
         setLicenseError(
           status.validationError
-            ? "Couldn't check the key. Check your connection and try again."
+            ? "Couldn't check the key just now. Lingon saved it and will try again, or press Activate again in a minute."
             : "That key wasn't recognised. Copy it again from the page you saw after paying.",
         );
         return;
@@ -214,7 +214,7 @@ const Popup = () => {
 
   const checkVideoAndLoadOptions = () => {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      const onSupportedSite = /^https:\/\/(([^/]+\.)?(svtplay|urplay)\.se|www\.youtube\.com)\//.test(tabs[0]?.url ?? "");
+      const onSupportedSite = /^https:\/\/(([^/]+\.)?(svtplay|urplay|svt)\.se|www\.youtube\.com)\//.test(tabs[0]?.url ?? "");
       chrome.tabs.sendMessage(
         tabs[0]?.id || 0,
         { action: "initialCheck" },
@@ -337,7 +337,7 @@ const Popup = () => {
 
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.id) return;
-    if (/svtplay\.se|urplay\.se|youtube\.com/.test(tab.url ?? "")) {
+    if (/svtplay\.se|svt\.se|urplay\.se|youtube\.com/.test(tab.url ?? "")) {
       chrome.tabs
         .sendMessage(tab.id, { action: "languageChanging", newLanguage: langCode })
         .catch(() => undefined);

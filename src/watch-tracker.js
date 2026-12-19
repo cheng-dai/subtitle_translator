@@ -25,6 +25,10 @@
         return match ? `svt:${match[1]}` : null;
       }
 
+      if (hostname === "svt.se" || hostname.endsWith(".svt.se")) {
+        return typeof lingonSvtVideo === "undefined" ? null : lingonSvtVideo.videoIdForPage(location.href);
+      }
+
       if (hostname === "urplay.se") {
         const programMatch = url.pathname.match(/\/program\/(\d+)(?:[-/]|$)/i);
         if (programMatch) return `urplay:${programMatch[1]}`;

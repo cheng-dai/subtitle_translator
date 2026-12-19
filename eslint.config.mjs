@@ -15,4 +15,9 @@ export default [
       },
     },
   },
+  {
+    // Defined by svt-video-detector.js, which Chrome loads before these.
+    files: ["src/content.js", "src/watch-tracker.js"],
+    languageOptions: { globals: { lingonSvtVideo: "readonly" } },
+  },
 ];

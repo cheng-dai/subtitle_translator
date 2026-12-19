@@ -9,6 +9,49 @@ means Claude suggested it and the product owner agreed or did not object.
 
 ---
 
+## 2026-12-19: svt.se is a required site (SVT news clips)
+
+Lingon runs on `*.svt.se` so it works on videos inside svt.se articles. The
+host permission is required, not optional: Chrome turns Lingon off for
+existing users until they accept it, shipped with the license-check fix as
+2.1.1 so it is one prompt. `*.svt.se` rather than `www.svt.se`, so a later SVT
+subdomain needs no new prompt (it also replaces `video.svt.se`). Not "all
+websites", even with highlight-anywhere planned: that would be Chrome's
+broadest warning; see the idea in docs/ideas.md. The video's ID comes from the
+player's `video.svt.se/video/<id>` request (resource timing), since article
+addresses don't name it. On svt.se Lingon hides SVT's own captions while it
+shows subtitles; on SVT Play viewers still switch them off themselves.
+
+**Why:** the owner wants SVT news supported, and chose reaching everyone
+automatically over an opt-in from the popup, accepting that some users won't
+re-enable Lingon after a second prompt in a week.
+
+**Decided by:** the product owner (support svt.se, required permission, not
+all websites); Claude (`*.svt.se`, how the video is found, captions hidden on
+svt.se only, smaller text in narrow players; spec
+`docs/specs/2026-12-19-svt-news.md`).
+
+## 2026-12-19: A failed license check is not a "no"
+
+Lingon removes a buyer's access only when `validate-license` clearly says no
+(400 for a malformed key, 403 for a refunded or over-used license). A server
+error, rate limiting, an unreadable answer or no connection counts as
+"couldn't check": the buyer keeps access on their last successful check for up
+to 30 days (`LICENSE_GRACE_MS`), a newly entered key stays saved and is checked
+again later, and the popup doesn't switch subtitles off.
+
+**Why:** until 2.1, any 500 from the server (it answers database errors with
+`valid: false`) removed access at once. A buyer saw "Your free trial has
+ended", had subtitles switched off, or was told a key they had just bought was
+wrong. On 2026-12-19 a clock-skew error made the first request after a cold
+start fail, which showed how easily that can happen.
+
+**Cost:** a refunded buyer keeps access up to 30 days longer if the server is
+failing throughout; refunds still take effect on the next good answer.
+
+**Decided by:** the product owner (asked for the fix); Claude (30 days, which
+answers count as a clear no).
+
 ## 2026-12-19: Usage dashboard at cheng.build/lingon/stats
 
 The owner reads the usage stats on a page on their own site

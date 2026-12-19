@@ -112,8 +112,14 @@ function getOverlayParent(video) {
   return video?.parentElement || null;
 }
 
+// svt.se news clips start with SVT's captions on; on SVT Play viewers switch
+// them off themselves (README), so Lingon leaves those alone.
+function isSvtSitePage() {
+  return /(^|\.)svt\.se$/.test(window.location.hostname);
+}
+
 function setNativeCaptionsHidden(hidden) {
-  if (!isYouTubePage()) return;
+  if (!isYouTubePage() && !isSvtSitePage()) return;
   if (hidden) document.documentElement.dataset.lingonCaptions = "active";
   else delete document.documentElement.dataset.lingonCaptions;
 }
@@ -278,7 +284,7 @@ function dismissUpdateNotice() {
 
 function getSiteKey() {
   const host = String(window.location.hostname || "").replace(/^www\./, "");
-  if (/(^|\.)svtplay\.se$/.test(host)) return "svt";
+  if (/(^|\.)svtplay\.se$/.test(host) || /(^|\.)svt\.se$/.test(host)) return "svt";
   if (/(^|\.)urplay\.se$/.test(host)) return "urplay";
   if (/(^|\.)youtube\.com$/.test(host)) return "youtube";
   return host;
@@ -452,6 +458,11 @@ function getVideoIdFromUrl(url) {
     if (hostname === "svtplay.se") {
       const match = parsedUrl.pathname.match(/\/(?:video|klipp)\/([^/?]+)/);
       return match ? `svt:${match[1]}` : null;
+    }
+
+    // svt.se articles carry no ID in the address; see svt-video-detector.js.
+    if (hostname === "svt.se" || hostname.endsWith(".svt.se")) {
+      return typeof lingonSvtVideo === "undefined" ? null : lingonSvtVideo.videoIdForPage(url);
     }
 
     if (hostname === "urplay.se") {
@@ -1826,8 +1837,16 @@ function makeDraggable(container) {
   }
 }
 
+// Players narrower than this (svt.se's vertical news clips are about 380 px)
+// get smaller text that may use nearly the whole width; window-based sizes
+// would cover half the picture there.
+const NARROW_PLAYER_WIDTH = 600;
+
 // Function to get responsive subtitle styles
-function getResponsiveSubtitleStyles(fontScale) {
+function getResponsiveSubtitleStyles(
+  fontScale,
+  playerWidth = (currentVideo || getActiveVideoElement())?.getBoundingClientRect().width ?? 0,
+) {
   const screenWidth = window.innerWidth;
 
   // Calculate responsive font size (base 24px, scales with screen size)
@@ -1851,6 +1870,11 @@ function getResponsiveSubtitleStyles(fontScale) {
     // Large screens
     fontSize = 28 * fontScale;
     maxWidth = "65%";
+  }
+
+  if (playerWidth > 0 && playerWidth < NARROW_PLAYER_WIDTH) {
+    fontSize = Math.min(fontSize, Math.max(14, playerWidth / 24) * fontScale);
+    maxWidth = "92%";
   }
 
   return { fontSize, maxWidth };

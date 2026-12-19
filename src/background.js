@@ -13,6 +13,10 @@ const LICENSING_API =
 // someone who installs midweek and watches at the weekend gets the whole week.
 const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 const LICENSE_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
+// When the license server can't answer (an outage, an error, no connection),
+// a buyer keeps access on their last successful check for this long. Only a
+// clear "no" from the server takes access away (docs/decisions.md).
+const LICENSE_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 
 const tabState = new Map();
 const explanationCache = new Map();
@@ -77,13 +81,18 @@ async function validateStoredLicense(force = false) {
       installationId: identity.licenseInstallationId,
     }),
   });
-  const result = await response.json();
-  if (!response.ok || !result.valid) {
+  const result = await response.json().catch(() => null);
+  if (response.ok && result?.valid === true) {
+    await chrome.storage.local.set({ licenseValidatedAt: Date.now() });
+    return true;
+  }
+  // validate-license answers 400 for a malformed key and 403 for a refunded
+  // or over-used one. A 500 also says valid: false, but only means it failed.
+  if ((response.status === 400 || response.status === 403) && result?.valid === false) {
     await chrome.storage.local.remove("licenseValidatedAt");
     return false;
   }
-  await chrome.storage.local.set({ licenseValidatedAt: Date.now() });
-  return true;
+  throw new Error(result?.error || `License check failed (${response.status})`);
 }
 
 async function getLicenseStatus(forceValidation = false) {
@@ -97,7 +106,7 @@ async function getLicenseStatus(forceValidation = false) {
     const cached = await chrome.storage.local.get("licenseValidatedAt");
     licensed = Boolean(
       cached.licenseValidatedAt &&
-      Date.now() - cached.licenseValidatedAt < LICENSE_CACHE_MS,
+      Date.now() - cached.licenseValidatedAt < LICENSE_GRACE_MS,
     );
   }
   const trialStarted = Boolean(identity.trialStartedAt);
@@ -216,7 +225,8 @@ async function getOffer() {
 async function activateLicense(licenseKey) {
   await chrome.storage.local.set({ licenseKey: licenseKey.trim().toUpperCase() });
   const status = await getLicenseStatus(true);
-  if (!status.licensed) {
+  // A key the server couldn't check stays saved and is checked again later.
+  if (!status.licensed && !status.validationError) {
     await chrome.storage.local.remove(["licenseKey", "licenseValidatedAt"]);
   }
   return status;
